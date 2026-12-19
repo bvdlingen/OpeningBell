@@ -14,6 +14,7 @@ import { decodeNqrBuffer } from './nqrDecoder';
 import {
   NqReplayEngine,
   aggregateTo5mCandles,
+  computeEmaSeries,
   validateStopLevel,
   validateTargetLevel,
 } from './replayEngine';
@@ -54,6 +55,7 @@ const baseSettings: SessionSettings = {
   ibCutoff: '09:45',
   showIb: true,
   showVwap: false,
+  showEma9: false,
   showPremarketHL: false,
   showPrevDayHL: false,
   commissionPerSide: 2.5,
@@ -225,6 +227,32 @@ describe('NqReplayEngine — candles & IB rules', () => {
     expect(engine.getCurrentVwap()).toBeCloseTo(20007.5, 6);
     const candles1m = engine.getOneMinCandles();
     expect(candles1m[candles1m.length - 1].vwapPrice).toBeCloseTo(20007.5, 6);
+  });
+
+  it('computes 9 EMA seeded with 9-bar SMA and recursive alpha=0.2', () => {
+    const closes = [100, 102, 104, 106, 108, 110, 112, 114, 116, 126, 116];
+    const candles = closes.map((price, idx) => ({
+      bucket: idx,
+      timeSec: 1000 + idx * 60,
+      openTicks: price * 4,
+      highTicks: price * 4,
+      lowTicks: price * 4,
+      closeTicks: price * 4,
+      volume: 10,
+      vwapPrice: null,
+    }));
+
+    expect(computeEmaSeries(candles.slice(0, 8), 9)).toEqual([]);
+
+    const ema = computeEmaSeries(candles, 9);
+    expect(ema).toHaveLength(3);
+    // Bar 9 (idx 8): SMA(100..116) = 108
+    expect(ema[0].timeSec).toBe(1000 + 8 * 60);
+    expect(ema[0].value).toBeCloseTo(108, 6);
+    // Bar 10 (idx 9): 108 + 0.2 * (126 - 108) = 111.6
+    expect(ema[1].value).toBeCloseTo(111.6, 6);
+    // Bar 11 (idx 10): 111.6 + 0.2 * (116 - 111.6) = 112.48
+    expect(ema[2].value).toBeCloseTo(112.48, 6);
   });
 });
 

@@ -17,6 +17,7 @@ export const DEFAULT_SETTINGS: SessionSettings = {
   ibCutoff: '10:00',
   showIb: true,
   showVwap: false,
+  showEma9: false,
   showPremarketHL: false,
   showPrevDayHL: false,
   commissionPerSide: DEFAULT_COMMISSION_PER_SIDE,

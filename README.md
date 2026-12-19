@@ -64,9 +64,10 @@ Built to run inside **Docker as a pure static `nginx` webserver** with **zero ba
 - **Initial Balance**: IB High and IB Low are computed from trades in `[09:30, cutoff)` (exclusive of the cutoff timestamp). They are rendered only if `Show IB` is enabled **and** only after the replay clock reaches the selected cutoff.
 - **Additional Optional Indicators**:
   - **Session VWAP**: Exact cumulative volume-weighted average price computed from individual RTH trade prints starting at `09:30:00 NY`.
+  - **9 EMA** (yellow): Standard 9-period exponential moving average (`α = 0.2`, seeded with 9-bar SMA from pre-market bars so it is warmed up before `09:30`) computed on the active chart timeframe.
   - **Pre-Market High / Low (`PMH` / `PML`)**: Range of trades during `08:30–09:30 NY`.
   - **Previous Day High / Low (`PDH` / `PDL`)**: Prior trading day's observed session high/low (linked automatically when trading the same futures expiry contract; omitted on the first dataset day and quarterly contract roll days).
-  - All three can be configured in Session Setup and toggled live during a session without affecting locked timeframe/IB settings.
+  - All four can be configured in Session Setup and toggled live during a session without affecting locked timeframe/IB settings.
 - **Locked settings**: Timeframe, IB cutoff, IB visibility, commission, and slippage remain locked while a session is active. After completion, you can toggle `1m`/`5m` for post-session chart review without altering the recorded session settings.
 
 ### Trade Simulation Rules

@@ -173,6 +173,36 @@ export function getCandlesForTimeframe(
   return timeframe === '5m' ? aggregateTo5mCandles(oneMinCandles) : oneMinCandles;
 }
 
+/**
+ * Computes a standard Exponential Moving Average (TradingView-compatible:
+ * seeded with the SMA of the first `period` closes, then alpha = 2 / (period + 1)).
+ */
+export function computeEmaSeries(
+  candles: Candle[],
+  period = 9
+): Array<{ timeSec: number; value: number }> {
+  if (period <= 0 || candles.length < period) return [];
+
+  let sum = 0;
+  for (let i = 0; i < period; i++) {
+    sum += candles[i].closeTicks * TICK_SIZE;
+  }
+  let ema = sum / period;
+  const alpha = 2 / (period + 1);
+
+  const result: Array<{ timeSec: number; value: number }> = [
+    { timeSec: candles[period - 1].timeSec, value: ema },
+  ];
+
+  for (let i = period; i < candles.length; i++) {
+    const closePrice = candles[i].closeTicks * TICK_SIZE;
+    ema = ema + alpha * (closePrice - ema);
+    result.push({ timeSec: candles[i].timeSec, value: ema });
+  }
+
+  return result;
+}
+
 function makeId(prefix: string): string {
   return `${prefix}_${Math.random().toString(36).slice(2, 10)}`;
 }

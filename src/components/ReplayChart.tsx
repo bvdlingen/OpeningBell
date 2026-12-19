@@ -27,6 +27,7 @@ import {
 import {
   clampStopToValid,
   clampTargetToValid,
+  computeEmaSeries,
   computeTradePnl,
 } from '../engine/replayEngine';
 
@@ -36,6 +37,7 @@ interface ReplayChartProps {
   lastPriceTicks: number;
   ibLevels: IbLevels | null;
   showVwap: boolean;
+  showEma9: boolean;
   showPremarketHL: boolean;
   premarketLevels: PriceRangeLevels | null;
   showPrevDayHL: boolean;
@@ -62,6 +64,7 @@ export const ReplayChart: React.FC<ReplayChartProps> = ({
   lastPriceTicks,
   ibLevels,
   showVwap,
+  showEma9,
   showPremarketHL,
   premarketLevels,
   showPrevDayHL,
@@ -78,6 +81,7 @@ export const ReplayChart: React.FC<ReplayChartProps> = ({
   const candleSeriesRef = useRef<ISeriesApi<'Candlestick'> | null>(null);
   const volumeSeriesRef = useRef<ISeriesApi<'Histogram'> | null>(null);
   const vwapSeriesRef = useRef<ISeriesApi<'Line'> | null>(null);
+  const ema9SeriesRef = useRef<ISeriesApi<'Line'> | null>(null);
 
   // Price line refs
   const ibHighLineRef = useRef<IPriceLine | null>(null);
@@ -94,6 +98,7 @@ export const ReplayChart: React.FC<ReplayChartProps> = ({
   const lastCandleCountRef = useRef(0);
   const lastTimeframeRef = useRef<Timeframe>(timeframe);
   const lastShowVwapRef = useRef<boolean>(showVwap);
+  const lastShowEma9Ref = useRef<boolean>(showEma9);
 
   // Dragging state for SL / TP handles
   const [dragging, setDragging] = useState<'stop' | 'target' | null>(null);
@@ -240,10 +245,20 @@ export const ReplayChart: React.FC<ReplayChartProps> = ({
       title: 'VWAP',
     });
 
+    const ema9Series = chart.addLineSeries({
+      color: '#facc15',
+      lineWidth: 2,
+      priceLineVisible: false,
+      lastValueVisible: true,
+      crosshairMarkerVisible: true,
+      title: 'EMA 9',
+    });
+
     chartRef.current = chart;
     candleSeriesRef.current = candleSeries;
     volumeSeriesRef.current = volumeSeries;
     vwapSeriesRef.current = vwapSeries;
+    ema9SeriesRef.current = ema9Series;
 
     const handleCrosshair = (param: { time?: Time }) => {
       if (!param.time || typeof param.time !== 'number') {
@@ -280,6 +295,7 @@ export const ReplayChart: React.FC<ReplayChartProps> = ({
       candleSeriesRef.current = null;
       volumeSeriesRef.current = null;
       vwapSeriesRef.current = null;
+      ema9SeriesRef.current = null;
       ibHighLineRef.current = null;
       ibLowLineRef.current = null;
       pmHighLineRef.current = null;
@@ -299,15 +315,19 @@ export const ReplayChart: React.FC<ReplayChartProps> = ({
     const candleSeries = candleSeriesRef.current;
     const volumeSeries = volumeSeriesRef.current;
     const vwapSeries = vwapSeriesRef.current;
+    const ema9Series = ema9SeriesRef.current;
     const chart = chartRef.current;
-    if (!candleSeries || !volumeSeries || !vwapSeries || !chart) return;
+    if (!candleSeries || !volumeSeries || !vwapSeries || !ema9Series || !chart) return;
 
     const timeframeChanged = lastTimeframeRef.current !== timeframe;
     const vwapToggleChanged = lastShowVwapRef.current !== showVwap;
+    const ema9ToggleChanged = lastShowEma9Ref.current !== showEma9;
     const resetDetected =
       timeframeChanged ||
       candles.length < lastCandleCountRef.current ||
       !hasInitialFitRef.current;
+
+    const ema9Points = showEma9 ? computeEmaSeries(candles, 9) : [];
 
     if (resetDetected) {
       candleSeries.setData(
@@ -348,12 +368,20 @@ export const ReplayChart: React.FC<ReplayChartProps> = ({
       } else {
         vwapSeries.setData([]);
       }
+      if (showEma9) {
+        ema9Series.setData(
+          ema9Points.map((p) => ({ time: p.timeSec as Time, value: p.value }))
+        );
+      } else {
+        ema9Series.setData([]);
+      }
       if (candles.length > 0 && !hasInitialFitRef.current) {
         chart.timeScale().fitContent();
         hasInitialFitRef.current = true;
       }
       lastTimeframeRef.current = timeframe;
       lastShowVwapRef.current = showVwap;
+      lastShowEma9Ref.current = showEma9;
       lastCandleCountRef.current = candles.length;
     } else if (candles.length > 0) {
       // Incremental updates for the tail bars added/updated since last render
@@ -402,11 +430,29 @@ export const ReplayChart: React.FC<ReplayChartProps> = ({
         }
         lastShowVwapRef.current = showVwap;
       }
+      if (ema9ToggleChanged) {
+        if (showEma9) {
+          ema9Series.setData(
+            ema9Points.map((p) => ({ time: p.timeSec as Time, value: p.value }))
+          );
+        } else {
+          ema9Series.setData([]);
+        }
+        lastShowEma9Ref.current = showEma9;
+      } else if (showEma9 && ema9Points.length > 0) {
+        const emaStart = Math.max(0, startIdx - 8);
+        for (let i = emaStart; i < ema9Points.length; i++) {
+          ema9Series.update({
+            time: ema9Points[i].timeSec as Time,
+            value: ema9Points[i].value,
+          });
+        }
+      }
       lastCandleCountRef.current = candles.length;
     }
 
     syncHandleCoords();
-  }, [candles, timeframe, showVwap, syncHandleCoords]);
+  }, [candles, timeframe, showVwap, showEma9, syncHandleCoords]);
 
   // Update markers: RTH open marker + executed entries & exits
   useEffect(() => {
@@ -685,6 +731,9 @@ export const ReplayChart: React.FC<ReplayChartProps> = ({
   }, [dragging, dragPreviewTicks]);
 
   const activeCandle = hoveredCandle ?? (candles.length > 0 ? candles[candles.length - 1] : null);
+  const activeEma9Value = showEma9 && activeCandle
+    ? computeEmaSeries(candles, 9).find((p) => p.timeSec === activeCandle.timeSec)?.value ?? null
+    : null;
 
   const displayedStopTicks =
     dragging === 'stop' && dragPreviewTicks !== null
@@ -777,6 +826,11 @@ export const ReplayChart: React.FC<ReplayChartProps> = ({
         {showVwap && activeCandle?.vwapPrice !== null && activeCandle?.vwapPrice !== undefined && (
           <div className="flex items-center gap-1 font-mono-num text-[11px] text-purple-300 border-l border-slate-700/80 pl-2.5">
             <span>VWAP {activeCandle.vwapPrice.toFixed(2)}</span>
+          </div>
+        )}
+        {showEma9 && activeEma9Value !== null && (
+          <div className="flex items-center gap-1 font-mono-num text-[11px] text-yellow-300 border-l border-slate-700/80 pl-2.5">
+            <span>EMA9 {activeEma9Value.toFixed(2)}</span>
           </div>
         )}
         {showPremarketHL && premarketLevels && (

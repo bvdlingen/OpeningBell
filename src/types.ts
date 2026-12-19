@@ -45,6 +45,7 @@ export interface SessionSettings {
   ibCutoff: IbCutoff;
   showIb: boolean;
   showVwap: boolean;
+  showEma9: boolean;
   showPremarketHL: boolean;
   showPrevDayHL: boolean;
   commissionPerSide: number;

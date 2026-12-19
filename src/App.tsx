@@ -460,7 +460,7 @@ export const App: React.FC = () => {
   };
 
   const toggleOptionalIndicator = (
-    key: 'showVwap' | 'showPremarketHL' | 'showPrevDayHL'
+    key: 'showVwap' | 'showEma9' | 'showPremarketHL' | 'showPrevDayHL'
   ) => {
     const eng = engineRef.current;
     const currentVal = eng
@@ -803,6 +803,17 @@ export const App: React.FC = () => {
                   VWAP
                 </button>
                 <button
+                  onClick={() => toggleOptionalIndicator('showEma9')}
+                  className={`px-2 py-0.5 rounded transition-colors cursor-pointer ${
+                    view.settings.showEma9
+                      ? 'bg-yellow-500/20 text-yellow-300 border border-yellow-500/40'
+                      : 'text-slate-500 hover:text-slate-300 border border-transparent'
+                  }`}
+                  title="Toggle yellow 9-period EMA on active chart timeframe"
+                >
+                  9 EMA
+                </button>
+                <button
                   onClick={() => toggleOptionalIndicator('showPremarketHL')}
                   className={`px-2 py-0.5 rounded transition-colors cursor-pointer ${
                     view.settings.showPremarketHL
@@ -889,6 +900,7 @@ export const App: React.FC = () => {
               lastPriceTicks={view.lastPriceTicks}
               ibLevels={view.ibLevels}
               showVwap={view.settings.showVwap}
+              showEma9={view.settings.showEma9}
               showPremarketHL={view.settings.showPremarketHL}
               premarketLevels={view.premarketLevels}
               showPrevDayHL={view.settings.showPrevDayHL}

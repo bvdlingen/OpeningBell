@@ -199,7 +199,7 @@ export const SessionSetup: React.FC<SessionSetupProps> = ({
               <Layers className="w-3.5 h-3.5 text-purple-400" />
               Additional Chart Indicator Lines (Optional)
             </label>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
               <button
                 onClick={() =>
                   onChangeSettings({ ...settings, showVwap: !settings.showVwap })
@@ -220,6 +220,29 @@ export const SessionSetup: React.FC<SessionSetupProps> = ({
                 </div>
                 <div className="text-[10px] opacity-75 mt-0.5">
                   RTH cumulative from 09:30 NY
+                </div>
+              </button>
+
+              <button
+                onClick={() =>
+                  onChangeSettings({ ...settings, showEma9: !settings.showEma9 })
+                }
+                className={`rounded-xl py-2.5 px-3 text-left border transition-all cursor-pointer ${
+                  settings.showEma9
+                    ? 'bg-yellow-500/15 border-yellow-400 text-yellow-200'
+                    : 'bg-[#0b0e14] border-slate-800 text-slate-400 hover:border-slate-700 hover:text-slate-200'
+                }`}
+              >
+                <div className="flex items-center justify-between text-xs font-semibold">
+                  <span>9 EMA</span>
+                  <span
+                    className={`w-2 h-2 rounded-full ${
+                      settings.showEma9 ? 'bg-yellow-400' : 'bg-slate-700'
+                    }`}
+                  />
+                </div>
+                <div className="text-[10px] opacity-75 mt-0.5">
+                  Yellow 9-bar EMA on chart TF
                 </div>
               </button>
 
