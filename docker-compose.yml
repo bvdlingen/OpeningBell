@@ -1,0 +1,11 @@
+services:
+  nq-replay:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "8080:80"
+    restart: unless-stopped
+    # Optional: mount a freshly prepared data folder without rebuilding the image:
+    # volumes:
+    #   - ./public/data:/usr/share/nginx/html/data:ro

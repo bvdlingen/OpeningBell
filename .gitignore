@@ -1,0 +1,15 @@
+# Dependencies & build output
+node_modules/
+dist/
+*.tsbuildinfo
+
+# Preprocessed Databento market data (excluded from version control)
+# Regenerate locally via: python3 scripts/prepare_data.py --input <databento-dir> --output ./public/data
+public/data/*
+!public/data/.gitkeep
+
+# Environment & OS files
+.env
+.env.*
+.DS_Store
+*.log
