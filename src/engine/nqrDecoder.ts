@@ -12,27 +12,44 @@ async function gunzipBytes(compressed: ArrayBuffer): Promise<Uint8Array> {
 }
 
 /**
- * Decode an uncompressed NQR1 binary buffer into typed arrays.
+ * Decode an uncompressed NQR1 (16-byte header) or NQR2 (24-byte header with
+ * previous-day high/low ticks) binary buffer into typed arrays.
  */
 export function decodeNqrBuffer(bytes: Uint8Array): DecodedTradeStream {
   if (bytes.byteLength < 16) {
-    throw new Error('Invalid NQR1 file: shorter than 16-byte header');
+    throw new Error('Invalid NQR file: shorter than 16-byte header');
   }
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const magic = String.fromCharCode(bytes[0], bytes[1], bytes[2], bytes[3]);
-  if (magic !== 'NQR1') {
+  if (magic !== 'NQR1' && magic !== 'NQR2') {
     throw new Error(`Unsupported NQR file magic: ${magic}`);
+  }
+
+  const headerSize = magic === 'NQR2' ? 24 : 16;
+  if (bytes.byteLength < headerSize) {
+    throw new Error(`Invalid ${magic} file: truncated header`);
   }
 
   const tradeCount = view.getUint32(4, true);
   const firstPriceTicks = view.getInt32(8, true);
   const rthStartIndex = view.getUint32(12, true);
 
+  let prevDayHighTicks: number | null = null;
+  let prevDayLowTicks: number | null = null;
+  if (magic === 'NQR2') {
+    const h = view.getInt32(16, true);
+    const l = view.getInt32(20, true);
+    if (h > 0 && l > 0) {
+      prevDayHighTicks = h;
+      prevDayLowTicks = l;
+    }
+  }
+
   const tsMs = new Int32Array(tradeCount);
   const priceTicks = new Int32Array(tradeCount);
   const size = new Uint32Array(tradeCount);
 
-  let pos = 16;
+  let pos = headerSize;
   let curMs = 0;
   let curTicks = firstPriceTicks;
 
@@ -78,6 +95,8 @@ export function decodeNqrBuffer(bytes: Uint8Array): DecodedTradeStream {
     tradeCount,
     firstPriceTicks,
     rthStartIndex,
+    prevDayHighTicks,
+    prevDayLowTicks,
     tsMs,
     priceTicks,
     size,

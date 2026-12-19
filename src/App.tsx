@@ -18,6 +18,7 @@ import {
   type IbLevels,
   type OpenPosition,
   type PendingEntry,
+  type PriceRangeLevels,
   REPLAY_SPEEDS,
   RTH_START_MS,
   SESSION_END_MS,
@@ -32,6 +33,7 @@ import {
 import { fetchAndDecodeSession } from './engine/nqrDecoder';
 import { NqReplayEngine } from './engine/replayEngine';
 import {
+  DEFAULT_SETTINGS,
   createInitialStoreState,
   loadUserStore,
   pickNextSession,
@@ -56,6 +58,8 @@ interface ActiveViewState {
   lastPriceTicks: number;
   candles: Candle[];
   ibLevels: IbLevels | null;
+  premarketLevels: PriceRangeLevels | null;
+  prevDayLevels: PriceRangeLevels | null;
   pendingEntry: PendingEntry | null;
   position: OpenPosition | null;
   trades: ClosedTrade[];
@@ -143,6 +147,8 @@ export const App: React.FC = () => {
           lastPriceTicks: eng.lastPriceTicks,
           candles: [...candles],
           ibLevels: eng.getVisibleIbLevels(),
+          premarketLevels: eng.getPremarketLevels(),
+          prevDayLevels: eng.getPrevDayLevels(),
           pendingEntry: eng.pendingEntry ? { ...eng.pendingEntry } : null,
           position: eng.position ? { ...eng.position } : null,
           trades: [...eng.trades],
@@ -318,7 +324,7 @@ export const App: React.FC = () => {
         runId: snap.runId,
         sessionId: snap.sessionId,
         startedAtIso: snap.startedAtIso,
-        settings: snap.settings,
+        settings: { ...DEFAULT_SETTINGS, ...snap.settings },
         resumeFrom: snap,
       });
       engineRef.current = eng;
@@ -451,6 +457,31 @@ export const App: React.FC = () => {
       setStore((s) => ({ ...s, activeSnapshot: snap }));
     }
     return res;
+  };
+
+  const toggleOptionalIndicator = (
+    key: 'showVwap' | 'showPremarketHL' | 'showPrevDayHL'
+  ) => {
+    const eng = engineRef.current;
+    const currentVal = eng
+      ? Boolean(eng.settings[key])
+      : Boolean(storeRef.current.preferredSettings[key]);
+    const nextVal = !currentVal;
+    if (eng) {
+      eng.settings[key] = nextVal;
+      syncViewFromEngine();
+    }
+    setStore((prev) => ({
+      ...prev,
+      preferredSettings: {
+        ...prev.preferredSettings,
+        [key]: nextVal,
+      },
+      activeSnapshot:
+        eng && !eng.ended
+          ? eng.toSnapshot()
+          : prev.activeSnapshot,
+    }));
   };
 
   const completedCount = store.history.filter((h) => h.status === 'completed').length;
@@ -744,11 +775,11 @@ export const App: React.FC = () => {
               </span>
             </div>
 
-            {/* Right: Locked Settings, Blind Badge, Skip/Abandon */}
+            {/* Right: Locked Settings, Optional Overlay Toggles, Blind Badge, Skip/Abandon */}
             <div className="flex flex-wrap items-center gap-2">
               <div
                 className="inline-flex items-center gap-1.5 rounded-lg bg-[#0b0e14] border border-slate-800 px-2.5 py-1 text-[11px] font-mono-num text-slate-400"
-                title="Session settings are locked until completion"
+                title="Session timeframe and IB settings are locked until completion"
               >
                 <Lock className="w-3 h-3 text-slate-500" />
                 <span>{view.settings.timeframe}</span>
@@ -756,6 +787,47 @@ export const App: React.FC = () => {
                 <span className={view.settings.showIb ? 'text-amber-300' : ''}>
                   {view.settings.showIb ? `IB ${view.settings.ibCutoff}` : 'IB Off'}
                 </span>
+              </div>
+
+              {/* Optional Indicator Line Toggles */}
+              <div className="inline-flex items-center gap-1 rounded-lg bg-[#0b0e14] p-0.5 border border-slate-800 text-[11px] font-mono-num">
+                <button
+                  onClick={() => toggleOptionalIndicator('showVwap')}
+                  className={`px-2 py-0.5 rounded transition-colors cursor-pointer ${
+                    view.settings.showVwap
+                      ? 'bg-purple-500/20 text-purple-300 border border-purple-500/40'
+                      : 'text-slate-500 hover:text-slate-300 border border-transparent'
+                  }`}
+                  title="Toggle Session VWAP (cumulative from 09:30 NY)"
+                >
+                  VWAP
+                </button>
+                <button
+                  onClick={() => toggleOptionalIndicator('showPremarketHL')}
+                  className={`px-2 py-0.5 rounded transition-colors cursor-pointer ${
+                    view.settings.showPremarketHL
+                      ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40'
+                      : 'text-slate-500 hover:text-slate-300 border border-transparent'
+                  }`}
+                  title="Toggle Pre-Market High/Low (08:30–09:30 NY)"
+                >
+                  PM H/L
+                </button>
+                <button
+                  onClick={() => toggleOptionalIndicator('showPrevDayHL')}
+                  className={`px-2 py-0.5 rounded transition-colors cursor-pointer ${
+                    view.settings.showPrevDayHL
+                      ? 'bg-indigo-500/20 text-indigo-300 border border-indigo-500/40'
+                      : 'text-slate-500 hover:text-slate-300 border border-transparent'
+                  }`}
+                  title={
+                    view.prevDayLevels
+                      ? 'Toggle Previous Day High/Low (prior session same contract)'
+                      : 'Previous Day High/Low unavailable on first dataset day or contract roll day'
+                  }
+                >
+                  PD H/L{view.settings.showPrevDayHL && !view.prevDayLevels ? ' (N/A)' : ''}
+                </button>
               </div>
 
               {!view.ended ? (
@@ -816,6 +888,11 @@ export const App: React.FC = () => {
               timeframe={view.reviewTimeframe}
               lastPriceTicks={view.lastPriceTicks}
               ibLevels={view.ibLevels}
+              showVwap={view.settings.showVwap}
+              showPremarketHL={view.settings.showPremarketHL}
+              premarketLevels={view.premarketLevels}
+              showPrevDayHL={view.settings.showPrevDayHL}
+              prevDayLevels={view.prevDayLevels}
               position={view.position}
               trades={view.trades}
               commissionPerSide={view.settings.commissionPerSide}

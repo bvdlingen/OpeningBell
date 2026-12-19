@@ -15,6 +15,7 @@ import {
   type ClosedTrade,
   type IbLevels,
   type OpenPosition,
+  type PriceRangeLevels,
   SYNTHETIC_BASE_SEC,
   TICK_SIZE,
   type Timeframe,
@@ -34,6 +35,11 @@ interface ReplayChartProps {
   timeframe: Timeframe;
   lastPriceTicks: number;
   ibLevels: IbLevels | null;
+  showVwap: boolean;
+  showPremarketHL: boolean;
+  premarketLevels: PriceRangeLevels | null;
+  showPrevDayHL: boolean;
+  prevDayLevels: PriceRangeLevels | null;
   position: OpenPosition | null;
   trades: ClosedTrade[];
   commissionPerSide: number;
@@ -55,6 +61,11 @@ export const ReplayChart: React.FC<ReplayChartProps> = ({
   timeframe,
   lastPriceTicks,
   ibLevels,
+  showVwap,
+  showPremarketHL,
+  premarketLevels,
+  showPrevDayHL,
+  prevDayLevels,
   position,
   trades,
   commissionPerSide,
@@ -66,10 +77,15 @@ export const ReplayChart: React.FC<ReplayChartProps> = ({
   const chartRef = useRef<IChartApi | null>(null);
   const candleSeriesRef = useRef<ISeriesApi<'Candlestick'> | null>(null);
   const volumeSeriesRef = useRef<ISeriesApi<'Histogram'> | null>(null);
+  const vwapSeriesRef = useRef<ISeriesApi<'Line'> | null>(null);
 
   // Price line refs
   const ibHighLineRef = useRef<IPriceLine | null>(null);
   const ibLowLineRef = useRef<IPriceLine | null>(null);
+  const pmHighLineRef = useRef<IPriceLine | null>(null);
+  const pmLowLineRef = useRef<IPriceLine | null>(null);
+  const pdHighLineRef = useRef<IPriceLine | null>(null);
+  const pdLowLineRef = useRef<IPriceLine | null>(null);
   const entryLineRef = useRef<IPriceLine | null>(null);
   const stopLineRef = useRef<IPriceLine | null>(null);
   const targetLineRef = useRef<IPriceLine | null>(null);
@@ -77,6 +93,7 @@ export const ReplayChart: React.FC<ReplayChartProps> = ({
   const hasInitialFitRef = useRef(false);
   const lastCandleCountRef = useRef(0);
   const lastTimeframeRef = useRef<Timeframe>(timeframe);
+  const lastShowVwapRef = useRef<boolean>(showVwap);
 
   // Dragging state for SL / TP handles
   const [dragging, setDragging] = useState<'stop' | 'target' | null>(null);
@@ -214,9 +231,19 @@ export const ReplayChart: React.FC<ReplayChartProps> = ({
       scaleMargins: { top: 0.82, bottom: 0 },
     });
 
+    const vwapSeries = chart.addLineSeries({
+      color: '#c084fc',
+      lineWidth: 2,
+      priceLineVisible: false,
+      lastValueVisible: true,
+      crosshairMarkerVisible: true,
+      title: 'VWAP',
+    });
+
     chartRef.current = chart;
     candleSeriesRef.current = candleSeries;
     volumeSeriesRef.current = volumeSeries;
+    vwapSeriesRef.current = vwapSeries;
 
     const handleCrosshair = (param: { time?: Time }) => {
       if (!param.time || typeof param.time !== 'number') {
@@ -252,8 +279,13 @@ export const ReplayChart: React.FC<ReplayChartProps> = ({
       chartRef.current = null;
       candleSeriesRef.current = null;
       volumeSeriesRef.current = null;
+      vwapSeriesRef.current = null;
       ibHighLineRef.current = null;
       ibLowLineRef.current = null;
+      pmHighLineRef.current = null;
+      pmLowLineRef.current = null;
+      pdHighLineRef.current = null;
+      pdLowLineRef.current = null;
       entryLineRef.current = null;
       stopLineRef.current = null;
       targetLineRef.current = null;
@@ -266,10 +298,12 @@ export const ReplayChart: React.FC<ReplayChartProps> = ({
   useEffect(() => {
     const candleSeries = candleSeriesRef.current;
     const volumeSeries = volumeSeriesRef.current;
+    const vwapSeries = vwapSeriesRef.current;
     const chart = chartRef.current;
-    if (!candleSeries || !volumeSeries || !chart) return;
+    if (!candleSeries || !volumeSeries || !vwapSeries || !chart) return;
 
     const timeframeChanged = lastTimeframeRef.current !== timeframe;
+    const vwapToggleChanged = lastShowVwapRef.current !== showVwap;
     const resetDetected =
       timeframeChanged ||
       candles.length < lastCandleCountRef.current ||
@@ -302,11 +336,24 @@ export const ReplayChart: React.FC<ReplayChartProps> = ({
           };
         })
       );
+      if (showVwap) {
+        vwapSeries.setData(
+          candles
+            .filter((c) => c.vwapPrice !== null)
+            .map((c) => ({
+              time: c.timeSec as Time,
+              value: c.vwapPrice!,
+            }))
+        );
+      } else {
+        vwapSeries.setData([]);
+      }
       if (candles.length > 0 && !hasInitialFitRef.current) {
         chart.timeScale().fitContent();
         hasInitialFitRef.current = true;
       }
       lastTimeframeRef.current = timeframe;
+      lastShowVwapRef.current = showVwap;
       lastCandleCountRef.current = candles.length;
     } else if (candles.length > 0) {
       // Incremental updates for the tail bars added/updated since last render
@@ -333,12 +380,33 @@ export const ReplayChart: React.FC<ReplayChartProps> = ({
               ? 'rgba(16, 185, 129, 0.45)'
               : 'rgba(244, 63, 94, 0.45)',
         });
+        if (showVwap && !vwapToggleChanged && c.vwapPrice !== null) {
+          vwapSeries.update({
+            time: c.timeSec as Time,
+            value: c.vwapPrice,
+          });
+        }
+      }
+      if (vwapToggleChanged) {
+        if (showVwap) {
+          vwapSeries.setData(
+            candles
+              .filter((c) => c.vwapPrice !== null)
+              .map((c) => ({
+                time: c.timeSec as Time,
+                value: c.vwapPrice!,
+              }))
+          );
+        } else {
+          vwapSeries.setData([]);
+        }
+        lastShowVwapRef.current = showVwap;
       }
       lastCandleCountRef.current = candles.length;
     }
 
     syncHandleCoords();
-  }, [candles, timeframe, syncHandleCoords]);
+  }, [candles, timeframe, showVwap, syncHandleCoords]);
 
   // Update markers: RTH open marker + executed entries & exits
   useEffect(() => {
@@ -439,6 +507,74 @@ export const ReplayChart: React.FC<ReplayChartProps> = ({
       });
     }
   }, [ibLevels]);
+
+  // Update Pre-Market High & Low price lines (08:30–09:30 NY)
+  useEffect(() => {
+    const series = candleSeriesRef.current;
+    if (!series) return;
+
+    if (pmHighLineRef.current) {
+      series.removePriceLine(pmHighLineRef.current);
+      pmHighLineRef.current = null;
+    }
+    if (pmLowLineRef.current) {
+      series.removePriceLine(pmLowLineRef.current);
+      pmLowLineRef.current = null;
+    }
+
+    if (showPremarketHL && premarketLevels) {
+      pmHighLineRef.current = series.createPriceLine({
+        price: ticksToPrice(premarketLevels.highTicks),
+        color: '#22d3ee',
+        lineWidth: 1,
+        lineStyle: LineStyle.Dotted,
+        axisLabelVisible: true,
+        title: 'PMH',
+      });
+      pmLowLineRef.current = series.createPriceLine({
+        price: ticksToPrice(premarketLevels.lowTicks),
+        color: '#22d3ee',
+        lineWidth: 1,
+        lineStyle: LineStyle.Dotted,
+        axisLabelVisible: true,
+        title: 'PML',
+      });
+    }
+  }, [showPremarketHL, premarketLevels]);
+
+  // Update Previous Day High & Low price lines
+  useEffect(() => {
+    const series = candleSeriesRef.current;
+    if (!series) return;
+
+    if (pdHighLineRef.current) {
+      series.removePriceLine(pdHighLineRef.current);
+      pdHighLineRef.current = null;
+    }
+    if (pdLowLineRef.current) {
+      series.removePriceLine(pdLowLineRef.current);
+      pdLowLineRef.current = null;
+    }
+
+    if (showPrevDayHL && prevDayLevels) {
+      pdHighLineRef.current = series.createPriceLine({
+        price: ticksToPrice(prevDayLevels.highTicks),
+        color: '#818cf8',
+        lineWidth: 1,
+        lineStyle: LineStyle.SparseDotted,
+        axisLabelVisible: true,
+        title: 'PDH',
+      });
+      pdLowLineRef.current = series.createPriceLine({
+        price: ticksToPrice(prevDayLevels.lowTicks),
+        color: '#818cf8',
+        lineWidth: 1,
+        lineStyle: LineStyle.SparseDotted,
+        axisLabelVisible: true,
+        title: 'PDL',
+      });
+    }
+  }, [showPrevDayHL, prevDayLevels]);
 
   // Update Entry / SL / TP price lines
   useEffect(() => {
@@ -636,6 +772,23 @@ export const ReplayChart: React.FC<ReplayChartProps> = ({
             <span className="text-amber-500/80">
               ({((ibLevels.highTicks - ibLevels.lowTicks) * TICK_SIZE).toFixed(2)} pts)
             </span>
+          </div>
+        )}
+        {showVwap && activeCandle?.vwapPrice !== null && activeCandle?.vwapPrice !== undefined && (
+          <div className="flex items-center gap-1 font-mono-num text-[11px] text-purple-300 border-l border-slate-700/80 pl-2.5">
+            <span>VWAP {activeCandle.vwapPrice.toFixed(2)}</span>
+          </div>
+        )}
+        {showPremarketHL && premarketLevels && (
+          <div className="flex items-center gap-2 font-mono-num text-[11px] text-cyan-300 border-l border-slate-700/80 pl-2.5">
+            <span>PMH {formatPriceFromTicks(premarketLevels.highTicks)}</span>
+            <span>PML {formatPriceFromTicks(premarketLevels.lowTicks)}</span>
+          </div>
+        )}
+        {showPrevDayHL && prevDayLevels && (
+          <div className="flex items-center gap-2 font-mono-num text-[11px] text-indigo-300 border-l border-slate-700/80 pl-2.5">
+            <span>PDH {formatPriceFromTicks(prevDayLevels.highTicks)}</span>
+            <span>PDL {formatPriceFromTicks(prevDayLevels.lowTicks)}</span>
           </div>
         )}
       </div>

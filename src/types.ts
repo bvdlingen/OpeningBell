@@ -44,6 +44,9 @@ export interface SessionSettings {
   timeframe: Timeframe;
   ibCutoff: IbCutoff;
   showIb: boolean;
+  showVwap: boolean;
+  showPremarketHL: boolean;
+  showPrevDayHL: boolean;
   commissionPerSide: number;
   slippageTicks: number;
 }
@@ -83,9 +86,16 @@ export interface DecodedTradeStream {
   tradeCount: number;
   firstPriceTicks: number;
   rthStartIndex: number;
+  prevDayHighTicks: number | null;
+  prevDayLowTicks: number | null;
   tsMs: Int32Array; // ms since 08:30:00 NY
   priceTicks: Int32Array; // exact integer ticks (price * 4)
   size: Uint32Array; // contract volume
+}
+
+export interface PriceRangeLevels {
+  highTicks: number;
+  lowTicks: number;
 }
 
 export interface Candle {
@@ -96,6 +106,7 @@ export interface Candle {
   lowTicks: number;
   closeTicks: number;
   volume: number;
+  vwapPrice: number | null; // exact cumulative RTH session VWAP (null before 09:30)
 }
 
 export interface IbLevels {

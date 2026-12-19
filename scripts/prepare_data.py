@@ -173,6 +173,8 @@ def process_day(args: tuple[str, str, str, str]) -> dict | None:
 
     trade_count = len(rows)
     first_price_ticks = rows[0][2]
+    day_high_ticks = rows[0][2]
+    day_low_ticks = rows[0][2]
 
     # Locate RTH start index (first trade at or after 09:30 NY)
     rth_start_index = trade_count
@@ -180,13 +182,18 @@ def process_day(args: tuple[str, str, str, str]) -> dict | None:
     rth_count = 0
 
     buf = bytearray()
-    # Placeholder 16-byte header
-    buf.extend(b"\x00" * 16)
+    # Placeholder 24-byte NQR2 header (magic, count, firstPrice, rthIdx, prevHigh, prevLow)
+    buf.extend(b"\x00" * 24)
 
     prev_offset_ms = 0
     prev_ticks = first_price_ticks
 
     for i, (ts_ns, _row_idx, price_ticks, size) in enumerate(rows):
+        if price_ticks > day_high_ticks:
+            day_high_ticks = price_ticks
+        if price_ticks < day_low_ticks:
+            day_low_ticks = price_ticks
+
         offset_ms = (ts_ns - start_ns) // 1_000_000
         if offset_ms < 0:
             offset_ms = 0
@@ -215,15 +222,17 @@ def process_day(args: tuple[str, str, str, str]) -> dict | None:
     if rth_count == 0:
         return None
 
-    # Write actual 16-byte header
+    # Write NQR2 header with placeholder 0 for prevDayHigh/Low (filled in pass 2)
     struct.pack_into(
-        "<4sIiI",
+        "<4sIiIii",
         buf,
         0,
-        b"NQR1",
+        b"NQR2",
         trade_count,
         first_price_ticks,
         rth_start_index,
+        0,
+        0,
     )
 
     session_id = opaque_session_id(day_str, salt)
@@ -266,6 +275,9 @@ def process_day(args: tuple[str, str, str, str]) -> dict | None:
         "rthTrades": rth_count,
         "bytes": len(compressed),
         "_date": day_str,
+        "_instruments": sorted(instruments),
+        "_highTicks": day_high_ticks,
+        "_lowTicks": day_low_ticks,
     }
 
 
@@ -350,13 +362,49 @@ def main() -> None:
             done += 1
             res = fut.result()
             if res:
-                total_bytes += res["bytes"]
                 total_trades += res["trades"]
-                res.pop("_date", None)
                 sessions.append(res)
             if done % 40 == 0 or done == len(tasks):
                 elapsed = time.time() - t0
                 print(f"  Processed {done}/{len(tasks)} days ({elapsed:.1f}s)...")
+
+    # Pass 2: link chronological previous-day high/low (only when expiry contract matches)
+    sessions.sort(key=lambda s: s["_date"])
+    prev_day_populated = 0
+    prev_instruments: list[str] | None = None
+    prev_high_ticks = 0
+    prev_low_ticks = 0
+
+    for s in sessions:
+        cur_instruments = s["_instruments"]
+        cur_high_ticks = s["_highTicks"]
+        cur_low_ticks = s["_lowTicks"]
+
+        if prev_instruments is not None and prev_instruments == cur_instruments:
+            out_file = os.path.join(args.output, s["file"])
+            with gzip.open(out_file, "rb") as f:
+                raw = bytearray(f.read())
+            struct.pack_into("<ii", raw, 16, prev_high_ticks, prev_low_ticks)
+            compressed = gzip.compress(bytes(raw), compresslevel=6)
+            with open(out_file, "wb") as f:
+                f.write(compressed)
+            s["bytes"] = len(compressed)
+            prev_day_populated += 1
+
+        prev_instruments = cur_instruments
+        prev_high_ticks = cur_high_ticks
+        prev_low_ticks = cur_low_ticks
+
+        total_bytes += s["bytes"]
+        s.pop("_date", None)
+        s.pop("_instruments", None)
+        s.pop("_highTicks", None)
+        s.pop("_lowTicks", None)
+
+    print(
+        f"  Linked previous-day high/low on {prev_day_populated}/{len(sessions)} sessions "
+        f"(omitted on first day & contract roll days)."
+    )
 
     # Sort sessions strictly by opaque ID so array order gives zero date hint
     sessions.sort(key=lambda s: s["id"])

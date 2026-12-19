@@ -6,6 +6,7 @@ import {
   type IbLevels,
   type OpenPosition,
   type PendingEntry,
+  type PriceRangeLevels,
   type ReplaySnapshot,
   RTH_START_MS,
   SESSION_END_MS,
@@ -151,6 +152,7 @@ export function aggregateTo5mCandles(oneMinCandles: Candle[]): Candle[] {
         lowTicks: c.lowTicks,
         closeTicks: c.closeTicks,
         volume: c.volume,
+        vwapPrice: c.vwapPrice,
       };
       result.push(current);
     } else {
@@ -158,6 +160,7 @@ export function aggregateTo5mCandles(oneMinCandles: Candle[]): Candle[] {
       if (c.lowTicks < current.lowTicks) current.lowTicks = c.lowTicks;
       current.closeTicks = c.closeTicks;
       current.volume += c.volume;
+      current.vwapPrice = c.vwapPrice;
     }
   }
   return result;
@@ -204,6 +207,14 @@ export class NqReplayEngine {
   private readonly ibCutoffMs: number;
   private ibHighTicks: number | null = null;
   private ibLowTicks: number | null = null;
+
+  // Incremental Pre-Market High/Low over [08:30, 09:30)
+  private pmHighTicks: number | null = null;
+  private pmLowTicks: number | null = null;
+
+  // Incremental exact RTH Session VWAP starting at 09:30
+  private vwapTickVolumeSum = 0;
+  private vwapVolumeSum = 0;
 
   constructor(
     stream: DecodedTradeStream,
@@ -272,6 +283,25 @@ export class NqReplayEngine {
     this.lastPriceTicks = ticks;
     this.lastTradeMs = ms;
 
+    // Track Pre-Market high/low over [08:30, 09:30)
+    if (ms < RTH_START_MS) {
+      if (this.pmHighTicks === null || ticks > this.pmHighTicks) {
+        this.pmHighTicks = ticks;
+      }
+      if (this.pmLowTicks === null || ticks < this.pmLowTicks) {
+        this.pmLowTicks = ticks;
+      }
+    } else {
+      // Exact cumulative RTH Session VWAP starting at 09:30
+      this.vwapTickVolumeSum += ticks * sz;
+      this.vwapVolumeSum += sz;
+    }
+
+    const currentVwap =
+      ms >= RTH_START_MS && this.vwapVolumeSum > 0
+        ? (this.vwapTickVolumeSum / this.vwapVolumeSum) * TICK_SIZE
+        : null;
+
     // Update 1-minute candles
     const bucket = Math.floor(ms / 60_000);
     if (bucket !== this.lastBucket) {
@@ -283,6 +313,7 @@ export class NqReplayEngine {
         lowTicks: ticks,
         closeTicks: ticks,
         volume: sz,
+        vwapPrice: currentVwap,
       });
       this.lastBucket = bucket;
     } else {
@@ -291,6 +322,7 @@ export class NqReplayEngine {
       if (ticks < c.lowTicks) c.lowTicks = ticks;
       c.closeTicks = ticks;
       c.volume += sz;
+      c.vwapPrice = currentVwap;
     }
 
     // Track IB high/low strictly over [09:30, ibCutoff)
@@ -655,6 +687,32 @@ export class NqReplayEngine {
       cutoff: this.settings.ibCutoff,
       cutoffMs: this.ibCutoffMs,
     };
+  }
+
+  getPremarketLevels(): PriceRangeLevels | null {
+    if (this.pmHighTicks === null || this.pmLowTicks === null) return null;
+    return {
+      highTicks: this.pmHighTicks,
+      lowTicks: this.pmLowTicks,
+    };
+  }
+
+  getPrevDayLevels(): PriceRangeLevels | null {
+    if (
+      this.stream.prevDayHighTicks === null ||
+      this.stream.prevDayLowTicks === null
+    ) {
+      return null;
+    }
+    return {
+      highTicks: this.stream.prevDayHighTicks,
+      lowTicks: this.stream.prevDayLowTicks,
+    };
+  }
+
+  getCurrentVwap(): number | null {
+    if (this.vwapVolumeSum === 0) return null;
+    return (this.vwapTickVolumeSum / this.vwapVolumeSum) * TICK_SIZE;
   }
 
   getRealizedPnl(): number {

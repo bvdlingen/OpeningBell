@@ -21,7 +21,8 @@ import { computePerformanceSummary } from './analytics';
 import { pickNextSession } from '../storage/sessionStore';
 
 function makeStream(
-  trades: Array<{ ms: number; ticks: number; size?: number }>
+  trades: Array<{ ms: number; ticks: number; size?: number }>,
+  prevDay?: { highTicks: number; lowTicks: number }
 ): DecodedTradeStream {
   const n = trades.length;
   const tsMs = new Int32Array(n);
@@ -40,6 +41,8 @@ function makeStream(
     tradeCount: n,
     firstPriceTicks: n > 0 ? trades[0].ticks : 0,
     rthStartIndex,
+    prevDayHighTicks: prevDay?.highTicks ?? null,
+    prevDayLowTicks: prevDay?.lowTicks ?? null,
     tsMs,
     priceTicks,
     size,
@@ -50,6 +53,9 @@ const baseSettings: SessionSettings = {
   timeframe: '1m',
   ibCutoff: '09:45',
   showIb: true,
+  showVwap: false,
+  showPremarketHL: false,
+  showPrevDayHL: false,
   commissionPerSide: 2.5,
   slippageTicks: 1,
 };
@@ -180,6 +186,45 @@ describe('NqReplayEngine — candles & IB rules', () => {
     expect(ib).not.toBeNull();
     expect(ib!.highTicks).toBe(80040);
     expect(ib!.lowTicks).toBe(79960);
+  });
+
+  it('computes Pre-Market H/L, Previous Day H/L, and exact cumulative RTH Session VWAP', () => {
+    const stream = makeStream(
+      [
+        { ms: 0, ticks: 80000, size: 10 }, // 08:30 premarket
+        { ms: 60_000, ticks: 80080, size: 5 }, // 08:31 premarket high
+        { ms: 120_000, ticks: 79920, size: 5 }, // 08:32 premarket low
+        { ms: RTH_START_MS, ticks: 80000, size: 10 }, // 09:30 RTH -> VWAP = 20000.00
+        { ms: RTH_START_MS + 60_000, ticks: 80040, size: 30 }, // 09:31 RTH -> VWAP = (80000*10 + 80040*30)/40 * 0.25 = 20007.50
+      ],
+      { highTicks: 80200, lowTicks: 79800 }
+    );
+
+    const engine = new NqReplayEngine(stream, {
+      runId: 'r1',
+      sessionId: 's1',
+      startedAtIso: '2026-01-01T00:00:00Z',
+      settings: {
+        ...baseSettings,
+        showVwap: true,
+        showPremarketHL: true,
+        showPrevDayHL: true,
+      },
+    });
+
+    // At 09:30 paused: premarket levels and prev-day levels are ready; VWAP has not started yet
+    expect(engine.getPremarketLevels()).toEqual({ highTicks: 80080, lowTicks: 79920 });
+    expect(engine.getPrevDayLevels()).toEqual({ highTicks: 80200, lowTicks: 79800 });
+    expect(engine.getCurrentVwap()).toBeNull();
+    expect(engine.getOneMinCandles().every((c) => c.vwapPrice === null)).toBe(true);
+
+    engine.advanceTo(RTH_START_MS);
+    expect(engine.getCurrentVwap()).toBeCloseTo(20000.0, 6);
+
+    engine.advanceTo(RTH_START_MS + 60_000);
+    expect(engine.getCurrentVwap()).toBeCloseTo(20007.5, 6);
+    const candles1m = engine.getOneMinCandles();
+    expect(candles1m[candles1m.length - 1].vwapPrice).toBeCloseTo(20007.5, 6);
   });
 });
 

@@ -16,6 +16,9 @@ export const DEFAULT_SETTINGS: SessionSettings = {
   timeframe: '1m',
   ibCutoff: '10:00',
   showIb: true,
+  showVwap: false,
+  showPremarketHL: false,
+  showPrevDayHL: false,
   commissionPerSide: DEFAULT_COMMISSION_PER_SIDE,
   slippageTicks: DEFAULT_SLIPPAGE_TICKS,
 };

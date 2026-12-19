@@ -62,6 +62,11 @@ Built to run inside **Docker as a pure static `nginx` webserver** with **zero ba
 - **Event-time candles**: 1-minute candles and volume histograms are constructed directly from individual trade prints (volume = sum of traded contract sizes).
 - **5-minute aggregation**: 5-minute candles are aggregated in the browser from the visible 1-minute candles. Changing or viewing different chart timeframes never alters order execution, which always evaluates against the underlying trade stream.
 - **Initial Balance**: IB High and IB Low are computed from trades in `[09:30, cutoff)` (exclusive of the cutoff timestamp). They are rendered only if `Show IB` is enabled **and** only after the replay clock reaches the selected cutoff.
+- **Additional Optional Indicators**:
+  - **Session VWAP**: Exact cumulative volume-weighted average price computed from individual RTH trade prints starting at `09:30:00 NY`.
+  - **Pre-Market High / Low (`PMH` / `PML`)**: Range of trades during `08:30–09:30 NY`.
+  - **Previous Day High / Low (`PDH` / `PDL`)**: Prior trading day's observed session high/low (linked automatically when trading the same futures expiry contract; omitted on the first dataset day and quarterly contract roll days).
+  - All three can be configured in Session Setup and toggled live during a session without affecting locked timeframe/IB settings.
 - **Locked settings**: Timeframe, IB cutoff, IB visibility, commission, and slippage remain locked while a session is active. After completion, you can toggle `1m`/`5m` for post-session chart review without altering the recorded session settings.
 
 ### Trade Simulation Rules
@@ -270,11 +275,13 @@ nq-replay-web/
 Raw Databento CSVs (`~802 MB` gzipped for 2026) are converted into compact `NQR1` binary files (`~65 MB` gzipped for 239 days / `40.4M` trades):
 
 - **Event-time boundary enforcement**: Strictly filters `ts_event` into `[08:30:00, 11:30:00) America/New_York` (handling EST/EDT transitions via Python `zoneinfo`), stably sorted by `(ts_event, source_row_index)` so equal-timestamp row order is preserved.
-- **Header (16 bytes, little-endian)**:
-  - `0..3`: Magic ASCII `"NQR1"`
+- **Header (24 bytes for `NQR2`, little-endian; decoder also supports 16-byte `NQR1`)**:
+  - `0..3`: Magic ASCII `"NQR2"`
   - `4..7`: `uint32` `tradeCount`
   - `8..11`: `int32` `firstPriceTicks` (price in exact `0.25`-pt ticks, i.e., `round(price_raw / 250_000_000)`)
   - `12..15`: `uint32` `rthStartIndex` (index of first trade with `offsetMs >= 3_600_000`)
+  - `16..19`: `int32` `prevDayHighTicks` (`0` if unavailable on first day or contract roll)
+  - `20..23`: `int32` `prevDayLowTicks` (`0` if unavailable on first day or contract roll)
 - **Body (`tradeCount` sequential varint records)**:
   - `dtMs` — unsigned LEB128 varint delta from previous trade's millisecond offset since `08:30:00 NY`
   - `dTicks` — ZigZag-encoded signed LEB128 varint delta from previous trade's tick price

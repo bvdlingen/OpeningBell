@@ -7,6 +7,7 @@ import {
   Clock,
   ShieldCheck,
   RotateCcw,
+  Layers,
 } from 'lucide-react';
 import {
   IB_CUTOFFS,
@@ -189,6 +190,90 @@ export const SessionSetup: React.FC<SessionSetupProps> = ({
                   {cutoff}
                 </button>
               ))}
+            </div>
+          </div>
+
+          {/* Additional Optional Chart Indicators */}
+          <div>
+            <label className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-300 mb-2">
+              <Layers className="w-3.5 h-3.5 text-purple-400" />
+              Additional Chart Indicator Lines (Optional)
+            </label>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <button
+                onClick={() =>
+                  onChangeSettings({ ...settings, showVwap: !settings.showVwap })
+                }
+                className={`rounded-xl py-2.5 px-3 text-left border transition-all cursor-pointer ${
+                  settings.showVwap
+                    ? 'bg-purple-500/15 border-purple-400 text-purple-200'
+                    : 'bg-[#0b0e14] border-slate-800 text-slate-400 hover:border-slate-700 hover:text-slate-200'
+                }`}
+              >
+                <div className="flex items-center justify-between text-xs font-semibold">
+                  <span>Session VWAP</span>
+                  <span
+                    className={`w-2 h-2 rounded-full ${
+                      settings.showVwap ? 'bg-purple-400' : 'bg-slate-700'
+                    }`}
+                  />
+                </div>
+                <div className="text-[10px] opacity-75 mt-0.5">
+                  RTH cumulative from 09:30 NY
+                </div>
+              </button>
+
+              <button
+                onClick={() =>
+                  onChangeSettings({
+                    ...settings,
+                    showPremarketHL: !settings.showPremarketHL,
+                  })
+                }
+                className={`rounded-xl py-2.5 px-3 text-left border transition-all cursor-pointer ${
+                  settings.showPremarketHL
+                    ? 'bg-cyan-500/15 border-cyan-400 text-cyan-200'
+                    : 'bg-[#0b0e14] border-slate-800 text-slate-400 hover:border-slate-700 hover:text-slate-200'
+                }`}
+              >
+                <div className="flex items-center justify-between text-xs font-semibold">
+                  <span>Pre-Market H/L</span>
+                  <span
+                    className={`w-2 h-2 rounded-full ${
+                      settings.showPremarketHL ? 'bg-cyan-400' : 'bg-slate-700'
+                    }`}
+                  />
+                </div>
+                <div className="text-[10px] opacity-75 mt-0.5">
+                  08:30–09:30 NY range (PMH/PML)
+                </div>
+              </button>
+
+              <button
+                onClick={() =>
+                  onChangeSettings({
+                    ...settings,
+                    showPrevDayHL: !settings.showPrevDayHL,
+                  })
+                }
+                className={`rounded-xl py-2.5 px-3 text-left border transition-all cursor-pointer ${
+                  settings.showPrevDayHL
+                    ? 'bg-indigo-500/15 border-indigo-400 text-indigo-200'
+                    : 'bg-[#0b0e14] border-slate-800 text-slate-400 hover:border-slate-700 hover:text-slate-200'
+                }`}
+              >
+                <div className="flex items-center justify-between text-xs font-semibold">
+                  <span>Prev Day H/L</span>
+                  <span
+                    className={`w-2 h-2 rounded-full ${
+                      settings.showPrevDayHL ? 'bg-indigo-400' : 'bg-slate-700'
+                    }`}
+                  />
+                </div>
+                <div className="text-[10px] opacity-75 mt-0.5">
+                  Prior session PDH/PDL (same contract)
+                </div>
+              </button>
             </div>
           </div>
 
