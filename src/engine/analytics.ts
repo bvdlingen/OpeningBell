@@ -1,6 +1,9 @@
 import {
   IB_CUTOFFS,
+  INSTRUMENTS,
+  INSTRUMENT_SPECS,
   type IbCutoff,
+  type InstrumentCode,
   RTH_START_MS,
   type StoredSessionRecord,
   type Timeframe,
@@ -37,6 +40,14 @@ export interface SettingComparisonRow {
   avgSessionNetPnl: number;
 }
 
+export interface InstrumentComparisonRow extends SettingComparisonRow {
+  instrument: InstrumentCode;
+  winCount: number;
+  tradeWinRate: number;
+  avgTradePnl: number;
+  avgSlippageTicks: number;
+}
+
 export interface PerformanceSummary {
   completedSessions: number;
   abandonedSessions: number;
@@ -49,9 +60,16 @@ export interface PerformanceSummary {
   tradeWinRate: number;
   avgTradePnl: number;
   profitFactor: number | null;
-  equityCurve: { index: number; date: string; sessionPnl: number; cumulativePnl: number }[];
+  equityCurve: {
+    index: number;
+    date: string;
+    instrument: InstrumentCode | null;
+    sessionPnl: number;
+    cumulativePnl: number;
+  }[];
   byWeekday: WeekdayStat[];
   byEntryWindow: EntryWindowStat[];
+  byInstrument: InstrumentComparisonRow[];
   byTimeframe: SettingComparisonRow[];
   byIbCutoff: SettingComparisonRow[];
   excludedLegacySessionsCount: number;
@@ -77,11 +95,77 @@ export function getEntryWindowIndex(entryTimeMs: number): number {
   return Math.max(0, Math.min(ENTRY_WINDOWS.length - 1, idx));
 }
 
+export function getRecordInstrument(rec: StoredSessionRecord): InstrumentCode {
+  return rec.settings?.instrument === 'ES' ? 'ES' : 'NQ';
+}
+
 export function computePerformanceSummary(
-  history: StoredSessionRecord[]
+  history: StoredSessionRecord[],
+  instrumentFilter: 'ALL' | InstrumentCode = 'ALL'
 ): PerformanceSummary {
-  const completed = history.filter((s) => s.status === 'completed');
-  const abandoned = history.filter((s) => s.status === 'abandoned');
+  // Instrument comparison always aggregates across ALL completed sessions with settings
+  const instMap = new Map<
+    InstrumentCode,
+    {
+      sessions: number;
+      profitable: number;
+      trades: number;
+      wins: number;
+      netPnl: number;
+      slippageSum: number;
+    }
+  >(
+    INSTRUMENTS.map((code) => [
+      code,
+      { sessions: 0, profitable: 0, trades: 0, wins: 0, netPnl: 0, slippageSum: 0 },
+    ])
+  );
+
+  for (const s of history) {
+    if (s.status !== 'completed' || !s.settings) continue;
+    const code = getRecordInstrument(s);
+    const acc = instMap.get(code)!;
+    acc.sessions++;
+    if (s.netPnl > 0) acc.profitable++;
+    acc.trades += s.trades.length;
+    acc.wins += s.trades.filter((t) => t.netPnl > 0).length;
+    acc.netPnl += s.netPnl;
+    acc.slippageSum += s.settings.slippageTicks;
+  }
+
+  const byInstrument: InstrumentComparisonRow[] = INSTRUMENTS.map((code) => {
+    const acc = instMap.get(code)!;
+    const spec = INSTRUMENT_SPECS[code];
+    return {
+      key: code,
+      instrument: code,
+      label: `${spec.code} · ${spec.shortName}`,
+      sessionCount: acc.sessions,
+      profitableSessions: acc.profitable,
+      profitableSessionRate: acc.sessions > 0 ? acc.profitable / acc.sessions : 0,
+      tradeCount: acc.trades,
+      winCount: acc.wins,
+      tradeWinRate: acc.trades > 0 ? acc.wins / acc.trades : 0,
+      totalNetPnl: Math.round(acc.netPnl * 100) / 100,
+      avgSessionNetPnl:
+        acc.sessions > 0 ? Math.round((acc.netPnl / acc.sessions) * 100) / 100 : 0,
+      avgTradePnl:
+        acc.trades > 0 ? Math.round((acc.netPnl / acc.trades) * 100) / 100 : 0,
+      avgSlippageTicks:
+        acc.sessions > 0
+          ? Math.round((acc.slippageSum / acc.sessions) * 100) / 100
+          : 0,
+    };
+  });
+
+  // Apply instrument filter for all remaining KPIs & breakdowns
+  const filteredHistory =
+    instrumentFilter === 'ALL'
+      ? history
+      : history.filter((s) => s.settings && getRecordInstrument(s) === instrumentFilter);
+
+  const completed = filteredHistory.filter((s) => s.status === 'completed');
+  const abandoned = filteredHistory.filter((s) => s.status === 'abandoned');
 
   // Sort completed chronologically by completion time for equity curve
   const completedOrdered = [...completed].sort((a, b) =>
@@ -142,6 +226,7 @@ export function computePerformanceSummary(
     equityCurve.push({
       index: i + 1,
       date: s.reveal?.date ?? `Session ${i + 1}`,
+      instrument: s.settings ? getRecordInstrument(s) : null,
       sessionPnl: s.netPnl,
       cumulativePnl,
     });
@@ -279,6 +364,7 @@ export function computePerformanceSummary(
     equityCurve,
     byWeekday,
     byEntryWindow,
+    byInstrument,
     byTimeframe,
     byIbCutoff,
     excludedLegacySessionsCount,

@@ -4,6 +4,7 @@ import {
   type DecodedTradeStream,
   type ExitReason,
   type IbLevels,
+  type InstrumentCode,
   type OpenPosition,
   type PendingEntry,
   type PriceRangeLevels,
@@ -14,8 +15,8 @@ import {
   type Side,
   SYNTHETIC_BASE_SEC,
   TICK_SIZE,
-  TICK_VALUE,
   type Timeframe,
+  getInstrumentSpec,
   ibCutoffToMs,
 } from '../types';
 
@@ -34,15 +35,17 @@ export function computeTradePnl(
   side: Side,
   entryPriceTicks: number,
   exitPriceTicks: number,
-  commissionPerSide: number
+  commissionPerSide: number,
+  instrument: InstrumentCode = 'NQ'
 ): { points: number; grossPnl: number; commission: number; netPnl: number } {
+  const spec = getInstrumentSpec(instrument);
   const diffTicks =
     side === 'long'
       ? exitPriceTicks - entryPriceTicks
       : entryPriceTicks - exitPriceTicks;
-  const points = diffTicks * TICK_SIZE;
-  const grossPnl = diffTicks * TICK_VALUE;
-  const commission = commissionPerSide * 2;
+  const points = diffTicks * spec.tickSize;
+  const grossPnl = Math.round(diffTicks * spec.tickValue * 100) / 100;
+  const commission = Math.round(commissionPerSide * 2 * 100) / 100;
   const netPnl = Math.round((grossPnl - commission) * 100) / 100;
   return { points, grossPnl, commission, netPnl };
 }
@@ -50,13 +53,15 @@ export function computeTradePnl(
 export function computeUnrealizedPnl(
   position: OpenPosition,
   currentPriceTicks: number,
-  commissionPerSide: number
+  commissionPerSide: number,
+  instrument: InstrumentCode = 'NQ'
 ): { grossPnl: number; netPnl: number; points: number } {
   const res = computeTradePnl(
     position.side,
     position.entryPriceTicks,
     currentPriceTicks,
-    commissionPerSide
+    commissionPerSide,
+    instrument
   );
   return { grossPnl: res.grossPnl, netPnl: res.netPnl, points: res.points };
 }
@@ -570,7 +575,8 @@ export class NqReplayEngine {
       pos.side,
       pos.entryPriceTicks,
       exitPriceTicks,
-      this.settings.commissionPerSide
+      this.settings.commissionPerSide,
+      this.settings.instrument ?? 'NQ'
     );
     return {
       id: makeId('trd'),
@@ -756,7 +762,8 @@ export class NqReplayEngine {
     return computeUnrealizedPnl(
       this.position,
       this.lastPriceTicks,
-      this.settings.commissionPerSide
+      this.settings.commissionPerSide,
+      this.settings.instrument ?? 'NQ'
     ).netPnl;
   }
 

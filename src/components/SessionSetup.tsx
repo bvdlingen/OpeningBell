@@ -11,20 +11,25 @@ import {
 } from 'lucide-react';
 import {
   IB_CUTOFFS,
+  INSTRUMENTS,
+  INSTRUMENT_SPECS,
   type IbCutoff,
+  type InstrumentCode,
   type ReplaySnapshot,
   type SessionSettings,
   type Timeframe,
   formatClockMs,
+  getInstrumentSpec,
 } from '../types';
 
 interface SessionSetupProps {
   settings: SessionSettings;
   onChangeSettings: (next: SessionSettings) => void;
+  onSelectInstrument: (instrument: InstrumentCode) => void;
   onStartSession: () => void;
   loading: boolean;
-  eligibleCount: number;
-  usedCount: number;
+  eligibleCounts: Record<InstrumentCode, number>;
+  usedCounts: Record<InstrumentCode, number>;
   activeSnapshot: ReplaySnapshot | null;
   onResumeSnapshot: () => void;
   onAbandonSnapshot: () => void;
@@ -33,15 +38,22 @@ interface SessionSetupProps {
 export const SessionSetup: React.FC<SessionSetupProps> = ({
   settings,
   onChangeSettings,
+  onSelectInstrument,
   onStartSession,
   loading,
-  eligibleCount,
-  usedCount,
+  eligibleCounts,
+  usedCounts,
   activeSnapshot,
   onResumeSnapshot,
   onAbandonSnapshot,
 }) => {
+  const activeSpec = getInstrumentSpec(settings.instrument);
+  const eligibleCount = eligibleCounts[settings.instrument] ?? 0;
+  const usedCount = usedCounts[settings.instrument] ?? 0;
   const unseenRemaining = Math.max(0, eligibleCount - usedCount);
+  const snapshotSpec = activeSnapshot
+    ? getInstrumentSpec(activeSnapshot.settings.instrument)
+    : null;
 
   return (
     <div className="max-w-3xl mx-auto w-full py-6 px-4">
@@ -54,7 +66,10 @@ export const SessionSetup: React.FC<SessionSetupProps> = ({
               Unfinished Blind Session Saved in Browser
             </div>
             <p className="text-xs text-amber-200/80 mt-1">
-              Paused at{' '}
+              <span className="font-mono-num font-bold text-amber-300">
+                {snapshotSpec?.code}
+              </span>{' '}
+              · Paused at{' '}
               <span className="font-mono-num font-semibold">
                 {formatClockMs(activeSnapshot.clockMs)} NY
               </span>{' '}
@@ -92,13 +107,14 @@ export const SessionSetup: React.FC<SessionSetupProps> = ({
               Configure Blind Practice Session
             </h1>
             <p className="text-xs text-slate-400 mt-1">
-              Replay 09:30–11:30 New York E-mini Nasdaq-100 (NQ) trade prints with
-              08:30 pre-market context. Date and weekday stay hidden until 11:30.
+              Replay 09:30–11:30 New York E-mini futures trade prints ({activeSpec.code}{' '}
+              · {activeSpec.name}) with 08:30 pre-market context. Date and weekday stay
+              hidden until 11:30.
             </p>
           </div>
           <div className="shrink-0 rounded-lg bg-[#0b0e14] border border-slate-800 px-3 py-2 text-right">
             <div className="text-[10px] uppercase tracking-wider text-slate-500">
-              Unseen Sessions
+              Unseen {activeSpec.code} Sessions
             </div>
             <div className="text-sm font-mono-num font-bold text-sky-400">
               {unseenRemaining} / {eligibleCount}
@@ -107,6 +123,69 @@ export const SessionSetup: React.FC<SessionSetupProps> = ({
         </div>
 
         <div className="p-6 space-y-6">
+          {/* Instrument Selector (NQ vs ES) */}
+          <div>
+            <label className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-2">
+              Futures Instrument
+            </label>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {INSTRUMENTS.map((code) => {
+                const spec = INSTRUMENT_SPECS[code];
+                const avail = eligibleCounts[code] ?? 0;
+                const used = usedCounts[code] ?? 0;
+                const selected = settings.instrument === code;
+                return (
+                  <button
+                    key={code}
+                    onClick={() => onSelectInstrument(code)}
+                    className={`rounded-xl p-3.5 text-left border transition-all cursor-pointer ${
+                      selected
+                        ? code === 'ES'
+                          ? 'bg-emerald-500/15 border-emerald-400 text-emerald-100'
+                          : 'bg-sky-500/15 border-sky-400 text-sky-100'
+                        : 'bg-[#0b0e14] border-slate-800 text-slate-400 hover:border-slate-700 hover:text-slate-200'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <span className="text-base font-bold font-mono-num text-white">
+                          {spec.code}
+                        </span>
+                        <span className="text-xs font-medium opacity-90">
+                          {spec.name}
+                        </span>
+                      </div>
+                      <span
+                        className={`text-[10px] font-mono-num px-1.5 py-0.5 rounded ${
+                          avail > 0
+                            ? 'bg-slate-900/80 text-slate-300 border border-slate-700/70'
+                            : 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
+                        }`}
+                      >
+                        {avail > 0 ? `${Math.max(0, avail - used)}/${avail} unseen` : 'No data'}
+                      </span>
+                    </div>
+                    <div className="mt-1.5 text-[11px] font-mono-num opacity-75">
+                      ${spec.pointValue}/pt · ${spec.tickValue.toFixed(2)}/tick (0.25) ·{' '}
+                      {spec.symbol}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+            {eligibleCount === 0 && (
+              <div className="mt-2.5 rounded-lg bg-amber-500/10 border border-amber-500/35 px-3 py-2 text-xs text-amber-200">
+                No preprocessed <span className="font-mono-num font-semibold">{activeSpec.code}</span>{' '}
+                dataset found in <code className="text-amber-100">public/data/</code>. Prepare your{' '}
+                {activeSpec.symbol} Databento download with:{' '}
+                <code className="block mt-1 rounded bg-[#0b0e14] px-2 py-1 text-[11px] text-amber-100 font-mono-num">
+                  python3 scripts/prepare_data.py --input /path/to/databento/
+                  {activeSpec.code.toLowerCase()}-2026 --output ./public/data
+                </code>
+              </div>
+            )}
+          </div>
+
           {/* Chart Timeframe */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
             <div>
@@ -304,7 +383,7 @@ export const SessionSetup: React.FC<SessionSetupProps> = ({
           <div className="rounded-xl bg-[#0b0e14] border border-slate-800/80 p-4">
             <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-300 mb-3">
               <SlidersHorizontal className="w-3.5 h-3.5 text-sky-400" />
-              Simulation Execution Assumptions (1 NQ Contract)
+              Simulation Execution Assumptions (1 {activeSpec.code} Contract · ${activeSpec.pointValue}/pt)
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
@@ -346,8 +425,8 @@ export const SessionSetup: React.FC<SessionSetupProps> = ({
                     className="w-28 rounded-lg bg-[#111622] border border-slate-700 px-3 py-1.5 text-sm font-mono-num text-white focus:border-sky-400 focus:outline-none"
                   />
                   <span className="text-xs text-slate-500 font-mono-num">
-                    ({(settings.slippageTicks * 0.25).toFixed(2)} pts / $
-                    {(settings.slippageTicks * 5).toFixed(0)})
+                    ({(settings.slippageTicks * activeSpec.tickSize).toFixed(2)} pts / $
+                    {(settings.slippageTicks * activeSpec.tickValue).toFixed(2)})
                   </span>
                 </div>
               </div>
@@ -370,7 +449,9 @@ export const SessionSetup: React.FC<SessionSetupProps> = ({
               className="shrink-0 inline-flex items-center justify-center gap-2 rounded-xl bg-sky-500 hover:bg-sky-400 disabled:bg-slate-700 text-slate-950 font-bold text-sm px-6 py-3.5 shadow-lg shadow-sky-950/50 transition-all cursor-pointer disabled:cursor-not-allowed"
             >
               <Play className="w-4 h-4 fill-current" />
-              {loading ? 'Loading Trade Stream...' : 'Start Blind Session'}
+              {loading
+                ? 'Loading Trade Stream...'
+                : `Start Blind ${activeSpec.code} Session`}
             </button>
           </div>
         </div>

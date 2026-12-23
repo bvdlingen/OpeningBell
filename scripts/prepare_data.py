@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """
-Preprocess Databento NQ trades (.trades.csv.gz + manifest.json) into a compact,
-spoiler-free static dataset for NQ Replay.
+Preprocess Databento NQ or ES trades (.trades.csv.gz + manifest.json) into a compact,
+spoiler-free multi-instrument static dataset for NQ / ES Replay.
 
 Outputs into <output_dir>:
-  - catalog.json                 (blind session list, sorted by opaque ID)
-  - sessions/<id>.nqr.gz         (compact binary trade prints, no date metadata)
-  - reveals/<id>.json            (date/weekday/stats fetched only after session ends)
+  - instruments.json                   (index of available instruments: NQ, ES)
+  - <inst>/catalog.json                (blind session list, sorted by opaque ID)
+  - <inst>/sessions/<id>.nqr.gz        (compact NQR2 binary trade prints, no dates)
+  - <inst>/reveals/<id>.json           (date/weekday/stats fetched only after session ends)
 """
 
 import argparse
@@ -281,8 +282,49 @@ def process_day(args: tuple[str, str, str, str]) -> dict | None:
     }
 
 
+def detect_instrument(manifest: dict, override: str | None) -> str:
+    if override:
+        code = override.strip().upper()
+        if code not in ("NQ", "ES"):
+            raise ValueError(f"Unsupported instrument '{override}'. Expected NQ or ES.")
+        return code
+    symbol = str(manifest.get("symbol", "")).upper()
+    if symbol.startswith("ES"):
+        return "ES"
+    if symbol.startswith("NQ"):
+        return "NQ"
+    raise ValueError(
+        f"Could not infer instrument from manifest symbol '{symbol}'. Pass --instrument NQ or --instrument ES."
+    )
+
+
+def rebuild_instruments_index(root_output: str) -> dict:
+    instruments: dict[str, dict] = {}
+    for code in ("NQ", "ES"):
+        sub = code.lower()
+        cat_path = os.path.join(root_output, sub, "catalog.json")
+        if os.path.isfile(cat_path):
+            with open(cat_path, "r", encoding="utf-8") as f:
+                cat = json.load(f)
+            instruments[code] = {
+                "instrument": code,
+                "symbol": cat.get("symbol", f"{code}.v.0"),
+                "catalogPath": f"{sub}/catalog.json",
+                "basePath": sub,
+                "eligibleCount": cat.get("eligibleCount", len(cat.get("sessions", []))),
+            }
+    index_data = {
+        "version": 1,
+        "instruments": instruments,
+    }
+    index_path = os.path.join(root_output, "instruments.json")
+    with open(index_path, "w", encoding="utf-8") as f:
+        json.dump(index_data, f, indent=2)
+    return index_data
+
+
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Prepare static NQ Replay data.")
+    parser = argparse.ArgumentParser(description="Prepare static NQ / ES Replay data.")
     parser.add_argument(
         "--input",
         required=True,
@@ -291,12 +333,18 @@ def main() -> None:
     parser.add_argument(
         "--output",
         required=True,
-        help="Output static data directory (e.g., public/data)",
+        help="Root static data directory (e.g., public/data)",
+    )
+    parser.add_argument(
+        "--instrument",
+        choices=["NQ", "ES", "nq", "es"],
+        default=None,
+        help="Instrument code (auto-detected from manifest.json symbol if omitted)",
     )
     parser.add_argument(
         "--salt",
-        default="nq-replay-v1",
-        help="Deterministic salt for opaque session IDs",
+        default=None,
+        help="Deterministic salt for opaque session IDs (defaults to '<inst>-replay-v1')",
     )
     parser.add_argument(
         "--workers",
@@ -314,8 +362,12 @@ def main() -> None:
     with open(manifest_path, "r", encoding="utf-8") as f:
         manifest = json.load(f)
 
-    os.makedirs(os.path.join(args.output, "sessions"), exist_ok=True)
-    os.makedirs(os.path.join(args.output, "reveals"), exist_ok=True)
+    instrument = detect_instrument(manifest, args.instrument)
+    salt = args.salt or f"{instrument.lower()}-replay-v1"
+    inst_output = os.path.join(args.output, instrument.lower())
+
+    os.makedirs(os.path.join(inst_output, "sessions"), exist_ok=True)
+    os.makedirs(os.path.join(inst_output, "reveals"), exist_ok=True)
 
     days = manifest.get("days", {})
     years = {int(d[:4]) for d in days.keys()}
@@ -341,10 +393,10 @@ def main() -> None:
         if not os.path.isfile(csv_path):
             skipped_incomplete.append(day_str)
             continue
-        tasks.append((day_str, csv_path, args.output, args.salt))
+        tasks.append((day_str, csv_path, inst_output, salt))
 
     print(
-        f"Found {len(tasks)} eligible regular trading days "
+        f"[{instrument}] Found {len(tasks)} eligible regular trading days "
         f"(excluded {len(skipped_holidays)} US equity holidays, {len(skipped_incomplete)} empty/incomplete)."
     )
     for d, name in skipped_holidays:
@@ -381,7 +433,7 @@ def main() -> None:
         cur_low_ticks = s["_lowTicks"]
 
         if prev_instruments is not None and prev_instruments == cur_instruments:
-            out_file = os.path.join(args.output, s["file"])
+            out_file = os.path.join(inst_output, s["file"])
             with gzip.open(out_file, "rb") as f:
                 raw = bytearray(f.read())
             struct.pack_into("<ii", raw, 16, prev_high_ticks, prev_low_ticks)
@@ -411,22 +463,29 @@ def main() -> None:
 
     catalog = {
         "version": 1,
+        "instrument": instrument,
         "dataset": manifest.get("dataset", "GLBX.MDP3"),
-        "symbol": manifest.get("symbol", "NQ.v.0"),
+        "symbol": manifest.get("symbol", f"{instrument}.v.0"),
         "timezone": "America/New_York",
         "eligibleCount": len(sessions),
         "excludedHolidayCount": len(skipped_holidays),
         "sessions": sessions,
     }
-    catalog_path = os.path.join(args.output, "catalog.json")
+    catalog_path = os.path.join(inst_output, "catalog.json")
     with open(catalog_path, "w", encoding="utf-8") as f:
         json.dump(catalog, f, indent=2)
 
+    index_data = rebuild_instruments_index(args.output)
+    available = ", ".join(
+        f"{k} ({v['eligibleCount']}d)" for k, v in index_data["instruments"].items()
+    )
+
     elapsed = time.time() - t0
     print(
-        f"Done in {elapsed:.1f}s: {len(sessions)} sessions, "
+        f"Done in {elapsed:.1f}s: [{instrument}] {len(sessions)} sessions, "
         f"{total_trades:,} trades, {total_bytes / (1024 * 1024):.1f} MB total compressed."
     )
+    print(f"Updated {os.path.join(args.output, 'instruments.json')}: {available}")
 
 
 if __name__ == "__main__":

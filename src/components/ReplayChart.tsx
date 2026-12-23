@@ -14,6 +14,7 @@ import {
   type Candle,
   type ClosedTrade,
   type IbLevels,
+  type InstrumentCode,
   type OpenPosition,
   type PriceRangeLevels,
   SYNTHETIC_BASE_SEC,
@@ -32,6 +33,7 @@ import {
 } from '../engine/replayEngine';
 
 interface ReplayChartProps {
+  instrument: InstrumentCode;
   candles: Candle[];
   timeframe: Timeframe;
   lastPriceTicks: number;
@@ -59,6 +61,7 @@ function formatSyntheticTime(time: Time): string {
 }
 
 export const ReplayChart: React.FC<ReplayChartProps> = ({
+  instrument,
   candles,
   timeframe,
   lastPriceTicks,
@@ -750,7 +753,8 @@ export const ReplayChart: React.FC<ReplayChartProps> = ({
           position.side,
           position.entryPriceTicks,
           displayedStopTicks,
-          commissionPerSide
+          commissionPerSide,
+          instrument
         ).netPnl
       : null;
 
@@ -760,7 +764,8 @@ export const ReplayChart: React.FC<ReplayChartProps> = ({
           position.side,
           position.entryPriceTicks,
           displayedTargetTicks,
-          commissionPerSide
+          commissionPerSide,
+          instrument
         ).netPnl
       : null;
 
@@ -769,7 +774,7 @@ export const ReplayChart: React.FC<ReplayChartProps> = ({
       {/* Top-left OHLCV Legend */}
       <div className="pointer-events-none absolute top-2.5 left-3 z-10 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md bg-[#0b0e14]/85 px-2.5 py-1 text-xs backdrop-blur-sm border border-slate-800/70">
         <span className="font-semibold text-slate-200 tracking-wide">
-          NQ · {timeframe}
+          {instrument} · {timeframe}
         </span>
         {activeCandle && (
           <div className="flex items-center gap-2.5 font-mono-num text-[11px]">

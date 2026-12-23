@@ -1,8 +1,8 @@
 import {
   type Catalog,
   type CatalogEntry,
-  DEFAULT_COMMISSION_PER_SIDE,
-  DEFAULT_SLIPPAGE_TICKS,
+  INSTRUMENT_SPECS,
+  type InstrumentCode,
   type ReplaySnapshot,
   type SessionReveal,
   type SessionSettings,
@@ -12,7 +12,22 @@ import {
 
 const STORAGE_KEY = 'nq_replay_user_state_v1';
 
+export const DEFAULT_EXECUTION_DEFAULTS: Record<
+  InstrumentCode,
+  { commissionPerSide: number; slippageTicks: number }
+> = {
+  NQ: {
+    commissionPerSide: INSTRUMENT_SPECS.NQ.defaultCommissionPerSide,
+    slippageTicks: INSTRUMENT_SPECS.NQ.defaultSlippageTicks,
+  },
+  ES: {
+    commissionPerSide: INSTRUMENT_SPECS.ES.defaultCommissionPerSide,
+    slippageTicks: INSTRUMENT_SPECS.ES.defaultSlippageTicks,
+  },
+};
+
 export const DEFAULT_SETTINGS: SessionSettings = {
+  instrument: 'NQ',
   timeframe: '1m',
   ibCutoff: '10:00',
   showIb: true,
@@ -20,17 +35,92 @@ export const DEFAULT_SETTINGS: SessionSettings = {
   showEma9: false,
   showPremarketHL: false,
   showPrevDayHL: false,
-  commissionPerSide: DEFAULT_COMMISSION_PER_SIDE,
-  slippageTicks: DEFAULT_SLIPPAGE_TICKS,
+  commissionPerSide: INSTRUMENT_SPECS.NQ.defaultCommissionPerSide,
+  slippageTicks: INSTRUMENT_SPECS.NQ.defaultSlippageTicks,
 };
+
+export function normalizeSettings(
+  partial?: Partial<SessionSettings> | null
+): SessionSettings {
+  const inst: InstrumentCode = partial?.instrument === 'ES' ? 'ES' : 'NQ';
+  const spec = INSTRUMENT_SPECS[inst];
+  return {
+    ...DEFAULT_SETTINGS,
+    instrument: inst,
+    commissionPerSide: spec.defaultCommissionPerSide,
+    slippageTicks: spec.defaultSlippageTicks,
+    ...(partial ?? {}),
+  };
+}
 
 export function createInitialStoreState(): UserStoreState {
   return {
-    version: 1,
+    version: 2,
     preferredSettings: { ...DEFAULT_SETTINGS },
+    instrumentExecutionDefaults: {
+      NQ: { ...DEFAULT_EXECUTION_DEFAULTS.NQ },
+      ES: { ...DEFAULT_EXECUTION_DEFAULTS.ES },
+    },
     usedSessionIds: [],
+    usedSessionIdsByInstrument: {
+      NQ: [],
+      ES: [],
+    },
     activeSnapshot: null,
     history: [],
+  };
+}
+
+function hydrateStoreState(parsed: Partial<UserStoreState>): UserStoreState {
+  const legacyUsed = Array.isArray(parsed.usedSessionIds)
+    ? parsed.usedSessionIds
+    : [];
+  const usedByInst: Record<InstrumentCode, string[]> = {
+    NQ: Array.isArray(parsed.usedSessionIdsByInstrument?.NQ)
+      ? parsed.usedSessionIdsByInstrument!.NQ
+      : [...legacyUsed],
+    ES: Array.isArray(parsed.usedSessionIdsByInstrument?.ES)
+      ? parsed.usedSessionIdsByInstrument!.ES
+      : [],
+  };
+
+  const execDefaults: Record<
+    InstrumentCode,
+    { commissionPerSide: number; slippageTicks: number }
+  > = {
+    NQ: {
+      ...DEFAULT_EXECUTION_DEFAULTS.NQ,
+      ...(parsed.instrumentExecutionDefaults?.NQ ?? {}),
+    },
+    ES: {
+      ...DEFAULT_EXECUTION_DEFAULTS.ES,
+      ...(parsed.instrumentExecutionDefaults?.ES ?? {}),
+    },
+  };
+
+  const preferredSettings = normalizeSettings(parsed.preferredSettings);
+  const activeSnapshot = parsed.activeSnapshot
+    ? {
+        ...parsed.activeSnapshot,
+        settings: normalizeSettings(parsed.activeSnapshot.settings),
+      }
+    : null;
+
+  const history: StoredSessionRecord[] = Array.isArray(parsed.history)
+    ? parsed.history.map((rec) => ({
+        ...rec,
+        settings: rec.settings ? normalizeSettings(rec.settings) : null,
+      }))
+    : [];
+
+  return {
+    version: 2,
+    preferredSettings,
+    instrumentExecutionDefaults: execDefaults,
+    usedSessionIds: usedByInst.NQ,
+    usedSessionIdsByInstrument: usedByInst,
+    activeSnapshot,
+    history,
   };
 }
 
@@ -39,18 +129,7 @@ export function loadUserStore(): UserStoreState {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return createInitialStoreState();
     const parsed = JSON.parse(raw) as Partial<UserStoreState>;
-    return {
-      version: 1,
-      preferredSettings: {
-        ...DEFAULT_SETTINGS,
-        ...(parsed.preferredSettings ?? {}),
-      },
-      usedSessionIds: Array.isArray(parsed.usedSessionIds)
-        ? parsed.usedSessionIds
-        : [],
-      activeSnapshot: parsed.activeSnapshot ?? null,
-      history: Array.isArray(parsed.history) ? parsed.history : [],
-    };
+    return hydrateStoreState(parsed);
   } catch {
     return createInitialStoreState();
   }
@@ -102,9 +181,16 @@ export function recordSessionStarted(
   state: UserStoreState,
   snapshot: ReplaySnapshot
 ): UserStoreState {
-  const used = state.usedSessionIds.includes(snapshot.sessionId)
-    ? state.usedSessionIds
-    : [...state.usedSessionIds, snapshot.sessionId];
+  const inst: InstrumentCode = snapshot.settings.instrument ?? 'NQ';
+  const prevInstUsed = state.usedSessionIdsByInstrument[inst] ?? [];
+  const nextInstUsed = prevInstUsed.includes(snapshot.sessionId)
+    ? prevInstUsed
+    : [...prevInstUsed, snapshot.sessionId];
+
+  const usedByInst: Record<InstrumentCode, string[]> = {
+    ...state.usedSessionIdsByInstrument,
+    [inst]: nextInstUsed,
+  };
 
   const record: StoredSessionRecord = {
     runId: snapshot.runId,
@@ -123,7 +209,15 @@ export function recordSessionStarted(
   return {
     ...state,
     preferredSettings: { ...snapshot.settings },
-    usedSessionIds: used,
+    instrumentExecutionDefaults: {
+      ...state.instrumentExecutionDefaults,
+      [inst]: {
+        commissionPerSide: snapshot.settings.commissionPerSide,
+        slippageTicks: snapshot.settings.slippageTicks,
+      },
+    },
+    usedSessionIds: usedByInst.NQ,
+    usedSessionIdsByInstrument: usedByInst,
     activeSnapshot: snapshot,
     history: [record, ...state.history.filter((h) => h.runId !== snapshot.runId)],
   };
@@ -219,16 +313,5 @@ export function parseImportedStoreJson(raw: string): UserStoreState {
     throw new Error('Invalid backup file: missing session history.');
   }
 
-  return {
-    version: 1,
-    preferredSettings: {
-      ...DEFAULT_SETTINGS,
-      ...(candidate.preferredSettings ?? {}),
-    },
-    usedSessionIds: Array.isArray(candidate.usedSessionIds)
-      ? candidate.usedSessionIds
-      : [],
-    activeSnapshot: candidate.activeSnapshot ?? null,
-    history: candidate.history,
-  };
+  return hydrateStoreState(candidate);
 }

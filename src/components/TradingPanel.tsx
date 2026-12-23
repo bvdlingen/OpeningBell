@@ -15,10 +15,10 @@ import {
   type Side,
   TICKS_PER_POINT,
   TICK_SIZE,
-  TICK_VALUE,
   formatClockMs,
   formatCurrency,
   formatPriceFromTicks,
+  getInstrumentSpec,
   priceToTicks,
 } from '../types';
 import {
@@ -71,12 +71,23 @@ export const TradingPanel: React.FC<TradingPanelProps> = ({
   onUpdateStop,
   onUpdateTarget,
 }) => {
+  const spec = getInstrumentSpec(settings.instrument);
   const [bracketMode, setBracketMode] = useState<BracketMode>('points');
-  const [stopPointsInput, setStopPointsInput] = useState<string>('15');
-  const [targetPointsInput, setTargetPointsInput] = useState<string>('30');
+  const [stopPointsInput, setStopPointsInput] = useState<string>(spec.defaultStopPoints);
+  const [targetPointsInput, setTargetPointsInput] = useState<string>(
+    spec.defaultTargetPoints
+  );
   const [stopPriceInput, setStopPriceInput] = useState<string>('');
   const [targetPriceInput, setTargetPriceInput] = useState<string>('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  // Reset default bracket offsets when switching instruments
+  useEffect(() => {
+    setStopPointsInput(spec.defaultStopPoints);
+    setTargetPointsInput(spec.defaultTargetPoints);
+    setStopPriceInput('');
+    setTargetPriceInput('');
+  }, [spec.code, spec.defaultStopPoints, spec.defaultTargetPoints]);
 
   // Position editor inputs
   const [editStopStr, setEditStopStr] = useState<string>('');
@@ -207,16 +218,21 @@ export const TradingPanel: React.FC<TradingPanelProps> = ({
 
   const totalNetPnl = Math.round((realizedPnl + unrealizedPnl) * 100) / 100;
   const posUnrealized = position
-    ? computeUnrealizedPnl(position, lastPriceTicks, settings.commissionPerSide)
+    ? computeUnrealizedPnl(
+        position,
+        lastPriceTicks,
+        settings.commissionPerSide,
+        spec.code
+      )
     : null;
 
   const stopPreviewRisk =
     bracketMode === 'points' && Number(stopPointsInput) > 0
-      ? Number(stopPointsInput) * 20 + settings.commissionPerSide * 2
+      ? Number(stopPointsInput) * spec.pointValue + settings.commissionPerSide * 2
       : null;
   const targetPreviewReward =
     bracketMode === 'points' && Number(targetPointsInput) > 0
-      ? Number(targetPointsInput) * 20 - settings.commissionPerSide * 2
+      ? Number(targetPointsInput) * spec.pointValue - settings.commissionPerSide * 2
       : null;
 
   const canMoveToBe =
@@ -238,7 +254,7 @@ export const TradingPanel: React.FC<TradingPanelProps> = ({
         <div className="flex items-baseline justify-between mb-3">
           <div>
             <div className="text-[11px] uppercase tracking-wider text-slate-400 font-medium">
-              NQ Last Trade
+              {spec.code} Last Trade
             </div>
             <div className="text-2xl font-bold font-mono-num text-white tracking-tight">
               {formatPriceFromTicks(lastPriceTicks)}
@@ -324,7 +340,7 @@ export const TradingPanel: React.FC<TradingPanelProps> = ({
                 ) : (
                   <ArrowDownRight className="w-3.5 h-3.5" />
                 )}
-                {position.side} 1 NQ
+                {position.side} 1 {spec.code}
               </span>
               <span className="text-xs font-mono-num text-slate-400">
                 @ {formatPriceFromTicks(position.entryPriceTicks)}
@@ -372,7 +388,8 @@ export const TradingPanel: React.FC<TradingPanelProps> = ({
                       position.side,
                       position.entryPriceTicks,
                       position.stopTicks,
-                      settings.commissionPerSide
+                      settings.commissionPerSide,
+                      spec.code
                     ).netPnl
                   )}
                 </span>
@@ -446,7 +463,8 @@ export const TradingPanel: React.FC<TradingPanelProps> = ({
                       position.side,
                       position.entryPriceTicks,
                       position.targetTicks,
-                      settings.commissionPerSide
+                      settings.commissionPerSide,
+                      spec.code
                     ).netPnl
                   )}
                 </span>
@@ -532,7 +550,7 @@ export const TradingPanel: React.FC<TradingPanelProps> = ({
         <div className="rounded-xl bg-[#111622] border border-slate-800/90 p-3.5 flex flex-col gap-3">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold uppercase tracking-wider text-slate-300">
-              Order Ticket · 1 NQ
+              Order Ticket · 1 {spec.code}
             </span>
             <div className="inline-flex rounded-md bg-[#0b0e14] p-0.5 border border-slate-800 text-[11px]">
               <button
@@ -606,12 +624,7 @@ export const TradingPanel: React.FC<TradingPanelProps> = ({
               {/* Quick Bracket Presets */}
               <div className="flex items-center gap-1 text-[10px]">
                 <span className="text-slate-500 mr-0.5">Presets:</span>
-                {[
-                  { label: '10/20', sl: '10', tp: '20' },
-                  { label: '15/30', sl: '15', tp: '30' },
-                  { label: '20/40', sl: '20', tp: '40' },
-                  { label: 'None', sl: '', tp: '' },
-                ].map((p) => (
+                {spec.bracketPresets.map((p) => (
                   <button
                     key={p.label}
                     onClick={() => {
@@ -698,9 +711,10 @@ export const TradingPanel: React.FC<TradingPanelProps> = ({
           )}
 
           <div className="text-[10px] text-slate-500 leading-relaxed border-t border-slate-800/70 pt-2">
-            1 NQ = $20/pt ($5/tick). Fill on next print +{' '}
-            {settings.slippageTicks}t ({formatCurrency(-settings.slippageTicks * TICK_VALUE, false)})
-            adverse slippage, ${settings.commissionPerSide.toFixed(2)}/side comm.
+            1 {spec.code} = ${spec.pointValue}/pt (${spec.tickValue.toFixed(2)}/tick).
+            Fill on next print + {settings.slippageTicks}t (
+            {formatCurrency(-settings.slippageTicks * spec.tickValue, false)}) adverse
+            slippage, ${settings.commissionPerSide.toFixed(2)}/side comm.
           </div>
         </div>
       )}

@@ -10,13 +10,17 @@ import {
   Upload,
 } from 'lucide-react';
 import {
+  type InstrumentCode,
   type StoredSessionRecord,
   type UserStoreState,
   formatClockMs,
   formatCurrency,
   formatPriceFromTicks,
 } from '../types';
-import { computePerformanceSummary } from '../engine/analytics';
+import {
+  computePerformanceSummary,
+  getRecordInstrument,
+} from '../engine/analytics';
 import {
   exportUserStoreJson,
   parseImportedStoreJson,
@@ -24,7 +28,7 @@ import {
 
 interface PerformancePageProps {
   store: UserStoreState;
-  eligibleCount: number;
+  eligibleCounts: Record<InstrumentCode, number>;
   onImportStore: (next: UserStoreState) => void;
   onResetStore: () => void;
   onGoToReplay: () => void;
@@ -36,14 +40,28 @@ function pct(val: number): string {
 
 export const PerformancePage: React.FC<PerformancePageProps> = ({
   store,
-  eligibleCount,
+  eligibleCounts,
   onImportStore,
   onResetStore,
   onGoToReplay,
 }) => {
+  const [instrumentFilter, setInstrumentFilter] = useState<'ALL' | InstrumentCode>(
+    'ALL'
+  );
+
   const summary = useMemo(
-    () => computePerformanceSummary(store.history),
-    [store.history]
+    () => computePerformanceSummary(store.history, instrumentFilter),
+    [store.history, instrumentFilter]
+  );
+
+  const visibleHistory = useMemo(
+    () =>
+      instrumentFilter === 'ALL'
+        ? store.history
+        : store.history.filter(
+            (r) => r.settings && getRecordInstrument(r) === instrumentFilter
+          ),
+    [store.history, instrumentFilter]
   );
 
   const [expandedRunId, setExpandedRunId] = useState<string | null>(null);
@@ -129,12 +147,31 @@ export const PerformancePage: React.FC<PerformancePageProps> = ({
             Practice Performance &amp; Session Analytics
           </h1>
           <p className="text-xs text-slate-400 mt-1">
-            All metrics are computed locally from sessions saved in this browser (
-            {store.usedSessionIds.length} of {eligibleCount} unique 2026 days used).
+            All metrics are computed locally in this browser (NQ:{' '}
+            {store.usedSessionIdsByInstrument.NQ.length}/{eligibleCounts.NQ} used · ES:{' '}
+            {store.usedSessionIdsByInstrument.ES.length}/{eligibleCounts.ES} used).
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {/* Instrument Filter */}
+          <div className="inline-flex items-center rounded-lg bg-[#111622] p-0.5 border border-slate-800 text-xs">
+            {(['ALL', 'NQ', 'ES'] as const).map((f) => (
+              <button
+                key={f}
+                onClick={() => setInstrumentFilter(f)}
+                className={`px-2.5 py-1 rounded-md font-semibold transition-colors cursor-pointer ${
+                  instrumentFilter === f
+                    ? f === 'ES'
+                      ? 'bg-emerald-500/20 text-emerald-300'
+                      : 'bg-sky-500/20 text-sky-300'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {f === 'ALL' ? 'All' : f}
+              </button>
+            ))}
+          </div>
           <button
             onClick={handleExport}
             className="inline-flex items-center gap-1.5 rounded-lg bg-[#111622] hover:bg-slate-800 border border-slate-700/80 px-3 py-1.5 text-xs font-medium text-slate-200 transition-colors cursor-pointer"
@@ -453,6 +490,100 @@ export const PerformancePage: React.FC<PerformancePageProps> = ({
           </p>
         </div>
 
+        {/* NQ vs ES Instrument Comparison */}
+        <div className="rounded-xl bg-[#111622] border border-slate-800/90 p-4">
+          <div className="flex items-center justify-between mb-3">
+            <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
+              Instrument Comparison: NQ vs ES (Includes Slippage Setting)
+            </h2>
+            <span className="text-[11px] text-slate-500">
+              All completed sessions with recorded settings
+            </span>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="text-left text-[11px] text-slate-500 border-b border-slate-800">
+                  <th className="pb-2 font-medium">Instrument</th>
+                  <th className="pb-2 font-medium text-right">Sessions</th>
+                  <th className="pb-2 font-medium text-right">Trades</th>
+                  <th className="pb-2 font-medium text-right">Avg Slippage</th>
+                  <th className="pb-2 font-medium text-right">Trade Win %</th>
+                  <th className="pb-2 font-medium text-right">Profitable Sess %</th>
+                  <th className="pb-2 font-medium text-right">Avg Trade P&amp;L</th>
+                  <th className="pb-2 font-medium text-right">Avg Session P&amp;L</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/60 font-mono-num">
+                {summary.byInstrument.map((row) => (
+                  <tr
+                    key={row.key}
+                    className={row.sessionCount === 0 ? 'opacity-50' : ''}
+                  >
+                    <td className="py-2.5 font-sans font-medium">
+                      <span
+                        className={`inline-block mr-2 px-1.5 py-0.5 rounded font-mono-num text-[11px] font-bold ${
+                          row.instrument === 'ES'
+                            ? 'bg-emerald-500/15 text-emerald-300'
+                            : 'bg-sky-500/15 text-sky-300'
+                        }`}
+                      >
+                        {row.instrument}
+                      </span>
+                      <span className="text-slate-300">
+                        {row.instrument === 'ES' ? 'S&P 500 ($50/pt)' : 'Nasdaq-100 ($20/pt)'}
+                      </span>
+                    </td>
+                    <td className="py-2.5 text-right text-slate-300">
+                      {row.sessionCount}
+                    </td>
+                    <td className="py-2.5 text-right text-slate-400">
+                      {row.tradeCount}
+                    </td>
+                    <td className="py-2.5 text-right text-slate-300">
+                      {row.sessionCount > 0 ? `${row.avgSlippageTicks}t` : '—'}
+                    </td>
+                    <td className="py-2.5 text-right text-slate-300">
+                      {row.tradeCount > 0 ? pct(row.tradeWinRate) : '—'}
+                    </td>
+                    <td className="py-2.5 text-right text-slate-300">
+                      {row.sessionCount > 0 ? pct(row.profitableSessionRate) : '—'}
+                    </td>
+                    <td
+                      className={`py-2.5 text-right font-semibold ${
+                        row.tradeCount === 0
+                          ? 'text-slate-600'
+                          : row.avgTradePnl > 0
+                            ? 'text-emerald-400'
+                            : row.avgTradePnl < 0
+                              ? 'text-rose-400'
+                              : 'text-slate-300'
+                      }`}
+                    >
+                      {row.tradeCount > 0 ? formatCurrency(row.avgTradePnl) : '—'}
+                    </td>
+                    <td
+                      className={`py-2.5 text-right font-semibold ${
+                        row.sessionCount === 0
+                          ? 'text-slate-600'
+                          : row.avgSessionNetPnl > 0
+                            ? 'text-emerald-400'
+                            : row.avgSessionNetPnl < 0
+                              ? 'text-rose-400'
+                              : 'text-slate-300'
+                      }`}
+                    >
+                      {row.sessionCount > 0
+                        ? formatCurrency(row.avgSessionNetPnl)
+                        : '—'}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           {/* Timeframe Comparison */}
           <div className="rounded-xl bg-[#111622] border border-slate-800/90 p-4">
@@ -564,9 +695,10 @@ export const PerformancePage: React.FC<PerformancePageProps> = ({
       {/* Session History Table */}
       <div className="rounded-xl bg-[#111622] border border-slate-800/90 p-4">
         <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-300 mb-3">
-          Session History ({store.history.length})
+          Session History ({visibleHistory.length}
+          {instrumentFilter !== 'ALL' ? ` · ${instrumentFilter}` : ''})
         </h2>
-        {store.history.length === 0 ? (
+        {visibleHistory.length === 0 ? (
           <div className="py-6 text-center text-xs text-slate-500">
             No sessions recorded yet.
           </div>
@@ -576,6 +708,7 @@ export const PerformancePage: React.FC<PerformancePageProps> = ({
               <thead>
                 <tr className="text-left text-[11px] text-slate-500 border-b border-slate-800">
                   <th className="pb-2 w-6" />
+                  <th className="pb-2 font-medium">Inst</th>
                   <th className="pb-2 font-medium">Session Date</th>
                   <th className="pb-2 font-medium">Status</th>
                   <th className="pb-2 font-medium">Settings</th>
@@ -585,8 +718,9 @@ export const PerformancePage: React.FC<PerformancePageProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/60">
-                {store.history.map((rec: StoredSessionRecord) => {
+                {visibleHistory.map((rec: StoredSessionRecord) => {
                   const isExpanded = expandedRunId === rec.runId;
+                  const inst = getRecordInstrument(rec);
                   return (
                     <React.Fragment key={rec.runId}>
                       <tr
@@ -602,6 +736,17 @@ export const PerformancePage: React.FC<PerformancePageProps> = ({
                             ) : (
                               <ChevronRight className="w-3.5 h-3.5" />
                             ))}
+                        </td>
+                        <td className="py-2.5">
+                          <span
+                            className={`inline-block rounded px-1.5 py-0.5 font-mono-num text-[10px] font-bold ${
+                              inst === 'ES'
+                                ? 'bg-emerald-500/15 text-emerald-300'
+                                : 'bg-sky-500/15 text-sky-300'
+                            }`}
+                          >
+                            {inst}
+                          </span>
                         </td>
                         <td className="py-2.5 font-mono-num">
                           {rec.status === 'completed' && rec.reveal ? (
@@ -663,7 +808,7 @@ export const PerformancePage: React.FC<PerformancePageProps> = ({
                       </tr>
                       {isExpanded && rec.trades.length > 0 && (
                         <tr className="bg-[#0b0e14]/80">
-                          <td colSpan={7} className="p-3">
+                          <td colSpan={8} className="p-3">
                             <table className="w-full text-[11px] font-mono-num">
                               <thead>
                                 <tr className="text-left text-slate-500 border-b border-slate-800/80">

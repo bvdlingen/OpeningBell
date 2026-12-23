@@ -1,6 +1,6 @@
-# NQ Replay Web
+# NQ / ES Replay Web
 
-A static, browser-local practice simulator for the first two hours of the US cash-market open (`09:30–11:30 America/New_York`) in **E-mini Nasdaq-100 (`NQ`) futures**, replaying historical Databento trade prints in chronological order.
+A static, browser-local practice simulator for the first two hours of the US cash-market open (`09:30–11:30 America/New_York`) in **E-mini Nasdaq-100 (`NQ`)** and **E-mini S&P 500 (`ES`)** futures, replaying historical Databento trade prints in chronological order.
 
 Built to run inside **Docker as a pure static `nginx` webserver** with **zero backend runtime, zero server database, and all user session data kept locally in the browser**.
 
@@ -75,8 +75,9 @@ Built to run inside **Docker as a pure static `nginx` webserver** with **zero ba
 
 | Rule | Specification |
 | --- | --- |
-| Position size | 1 `NQ` contract max (`1 point = $20`, `1 tick = 0.25 pts = $5`) |
-| Default costs | `$2.50` commission per side (`$5.00` round-trip) + `1` tick (`$5`) adverse slippage (adjustable before session start) |
+| Supported instruments | **`NQ`** (E-mini Nasdaq-100: `1 point = $20`, `1 tick = 0.25 pts = $5`) and **`ES`** (E-mini S&P 500: `1 point = $50`, `1 tick = 0.25 pts = $12.50`) |
+| Position size | 1 contract max |
+| Default costs | `$2.50` commission per side (`$5.00` round-trip); adverse slippage defaults to `1` tick (`$5`) on `NQ` and `0` ticks (`$0`) on `ES` (independently remembered per instrument and adjustable before session start) |
 | Market entry | Fills on the **next trade print** after order submission, adjusted by adverse slippage (`+slip` long, `-slip` short) |
 | Manual exit (Flatten) | Fills on the **next trade print**, adjusted by adverse slippage (`-slip` long, `+slip` short) |
 | Stop-Loss (SL) | Triggers when a trade touches or crosses the stop; fills at **that trade price with adverse slippage** |
@@ -93,6 +94,7 @@ The **Performance** tab computes all metrics locally from completed sessions sto
 - **Headline metrics**: Total Net Result (`$`), Trade Win Rate (`%`), Completed Sessions (and profitable session `%`), Total Trade Count, Average Trade P&L, Profit Factor, and Cumulative Equity Curve.
 - **Breakdowns**: Average trade result and win rate by **Weekday** (Mon–Fri) and by **15-minute entry-time window** (`09:30–09:45` through `11:15–11:30 NY`).
 - **Settings comparisons**: Average net P&L per completed session, proportion of profitable sessions, session sample count, and trade sample count grouped by:
+  - **Instrument (`NQ` vs `ES`)**, including average slippage setting, trade win rate, average trade P&L, and average session P&L (plus a top-level `All` / `NQ` / `ES` filter across all charts and tables)
   - **Chart Timeframe** (`1m` vs `5m`)
   - **IB Cutoff** (`09:45`–`10:30`), including **only** sessions where IB levels were shown
 - **Interpretive safeguards**: Sessions lacking recorded setting metadata are excluded from both comparisons; IB-hidden sessions are excluded from the IB cutoff comparison. Comparisons are observational across different random days where other settings may also vary.
@@ -110,18 +112,25 @@ The **Performance** tab computes all metrics locally from completed sessions sto
 
 ### Step 1: Prepare Historical Databento Data
 
-Market data files are excluded from Git (see `.gitignore`) to respect Databento licensing. Convert your local Databento download into compact, spoiler-free static files under `public/data/`:
+Market data files are excluded from Git (see `.gitignore`) to respect Databento licensing. Convert your local Databento `GLBX.MDP3` `trades` downloads (`NQ.v.0` and/or `ES.v.0`) into compact, spoiler-free static files under `public/data/`:
 
 ```bash
+# Prepare NQ (auto-detected from manifest.json symbol "NQ.v.0")
 python3 scripts/prepare_data.py \
   --input /path/to/databento/nq-2026 \
+  --output ./public/data
+
+# Prepare ES (auto-detected from manifest.json symbol "ES.v.0")
+python3 scripts/prepare_data.py \
+  --input /path/to/databento/es-2026 \
   --output ./public/data
 ```
 
 What this produces:
-- `public/data/catalog.json` — shuffled/hash-sorted list of blind session IDs (no dates).
-- `public/data/sessions/s_<hash>.nqr.gz` — compact gzipped binary trade streams (~270 KB/day average; ~65 MB for a full year of ~40M trade prints).
-- `public/data/reveals/s_<hash>.json` — real date, weekday, instrument ID, and volume metadata fetched only on session completion.
+- `public/data/instruments.json` — index of prepared instruments (`NQ`, `ES`) and their catalogs.
+- `public/data/<inst>/catalog.json` — shuffled/hash-sorted list of blind session IDs (no dates).
+- `public/data/<inst>/sessions/s_<hash>.nqr.gz` — compact gzipped `NQR2` binary trade streams (~270 KB/day average; ~65 MB for a full year of ~40M trade prints).
+- `public/data/<inst>/reveals/s_<hash>.json` — real date, weekday, instrument ID, and volume metadata fetched only on session completion.
 
 The script automatically skips weekends and full-day NYSE/NASDAQ equity holidays (New Year's Day, MLK Day, Presidents' Day, Good Friday, Memorial Day, Juneteenth, Independence Day, Labor Day, Thanksgiving, Christmas).
 

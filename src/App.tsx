@@ -16,6 +16,9 @@ import {
   type Catalog,
   type ClosedTrade,
   type IbLevels,
+  INSTRUMENTS,
+  type InstrumentCode,
+  type InstrumentsIndex,
   type OpenPosition,
   type PendingEntry,
   type PriceRangeLevels,
@@ -29,13 +32,14 @@ import {
   type UserStoreState,
   formatClockMs,
   formatCurrency,
+  getInstrumentSpec,
 } from './types';
 import { fetchAndDecodeSession } from './engine/nqrDecoder';
 import { NqReplayEngine } from './engine/replayEngine';
 import {
-  DEFAULT_SETTINGS,
   createInitialStoreState,
   loadUserStore,
+  normalizeSettings,
   pickNextSession,
   recordSessionAbandoned,
   recordSessionCompleted,
@@ -73,9 +77,21 @@ function makeRunId(): string {
   return `run_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
 }
 
+interface LoadedInstrumentCatalog {
+  instrument: InstrumentCode;
+  basePath: string; // e.g. 'nq', 'es', or '' for legacy /data/ root
+  catalog: Catalog;
+}
+
+function joinDataUrl(basePath: string, relPath: string): string {
+  return basePath ? `/data/${basePath}/${relPath}` : `/data/${relPath}`;
+}
+
 export const App: React.FC = () => {
   const [tab, setTab] = useState<PageTab>('replay');
-  const [catalog, setCatalog] = useState<Catalog | null>(null);
+  const [catalogs, setCatalogs] = useState<
+    Partial<Record<InstrumentCode, LoadedInstrumentCatalog>>
+  >({});
   const [catalogError, setCatalogError] = useState<string | null>(null);
 
   const [store, setStore] = useState<UserStoreState>(() => loadUserStore());
@@ -103,24 +119,64 @@ export const App: React.FC = () => {
     saveUserStore(store);
   }, [store]);
 
-  // Load blind catalog on mount
+  // Load blind instrument catalogs on mount (supports multi-instrument /data/instruments.json + legacy /data/catalog.json)
   useEffect(() => {
     let cancelled = false;
-    fetch('/data/catalog.json')
-      .then((res) => {
+
+    async function loadCatalogs() {
+      try {
+        const idxRes = await fetch('/data/instruments.json');
+        if (idxRes.ok) {
+          const idx = (await idxRes.json()) as InstrumentsIndex;
+          const loaded: Partial<Record<InstrumentCode, LoadedInstrumentCatalog>> = {};
+          await Promise.all(
+            INSTRUMENTS.map(async (code) => {
+              const meta = idx.instruments?.[code];
+              if (!meta) return;
+              const catRes = await fetch(`/data/${meta.catalogPath}`);
+              if (!catRes.ok) return;
+              const cat = (await catRes.json()) as Catalog;
+              loaded[code] = {
+                instrument: code,
+                basePath: meta.basePath ?? code.toLowerCase(),
+                catalog: cat,
+              };
+            })
+          );
+          if (!cancelled) {
+            if (Object.keys(loaded).length === 0) {
+              setCatalogError(
+                'No instrument catalogs found in /data/instruments.json. Run scripts/prepare_data.py first.'
+              );
+            } else {
+              setCatalogs(loaded);
+            }
+          }
+          return;
+        }
+      } catch {
+        // Fall through to legacy single-NQ /data/catalog.json
+      }
+
+      try {
+        const res = await fetch('/data/catalog.json');
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return res.json() as Promise<Catalog>;
-      })
-      .then((data) => {
-        if (!cancelled) setCatalog(data);
-      })
-      .catch((err) => {
+        const data = (await res.json()) as Catalog;
+        if (!cancelled) {
+          setCatalogs({
+            NQ: { instrument: 'NQ', basePath: '', catalog: data },
+          });
+        }
+      } catch (err) {
         if (!cancelled) {
           setCatalogError(
-            `Could not load /data/catalog.json (${err instanceof Error ? err.message : String(err)}). Run scripts/prepare_data.py first.`
+            `Could not load /data/instruments.json or /data/catalog.json (${err instanceof Error ? err.message : String(err)}). Run scripts/prepare_data.py first.`
           );
         }
-      });
+      }
+    }
+
+    void loadCatalogs();
     return () => {
       cancelled = true;
     };
@@ -166,8 +222,10 @@ export const App: React.FC = () => {
   const handleSessionEnded = useCallback(async (eng: NqReplayEngine) => {
     setIsPlaying(false);
     const snapshot = eng.toSnapshot();
+    const inst = eng.settings.instrument ?? 'NQ';
+    const basePath = catalogs[inst]?.basePath ?? '';
     try {
-      const res = await fetch(`/data/reveals/${eng.sessionId}.json`);
+      const res = await fetch(joinDataUrl(basePath, `reveals/${eng.sessionId}.json`));
       if (!res.ok) throw new Error(`Reveal HTTP ${res.status}`);
       const reveal = (await res.json()) as SessionReveal;
       setStore((prev) => recordSessionCompleted(prev, snapshot, reveal));
@@ -188,7 +246,7 @@ export const App: React.FC = () => {
       setStore((prev) => recordSessionCompleted(prev, snapshot, fallbackReveal));
       syncViewFromEngine(undefined, fallbackReveal);
     }
-  }, [syncViewFromEngine]);
+  }, [catalogs, syncViewFromEngine]);
 
   // Animation loop while playing
   useEffect(() => {
@@ -258,7 +316,9 @@ export const App: React.FC = () => {
   }, [tab]);
 
   const startNewBlindSession = useCallback(async () => {
-    if (!catalog || catalog.sessions.length === 0) return;
+    const inst = storeRef.current.preferredSettings.instrument ?? 'NQ';
+    const loadedCat = catalogs[inst];
+    if (!loadedCat || loadedCat.catalog.sessions.length === 0) return;
     setLoadError(null);
     setLoadingSession(true);
     setIsPlaying(false);
@@ -271,13 +331,15 @@ export const App: React.FC = () => {
         currentStore = recordSessionAbandoned(currentStore, currentStore.activeSnapshot);
       }
 
-      const lastSessionId = currentStore.history[0]?.sessionId;
-      const picked = pickNextSession(
-        catalog,
-        currentStore.usedSessionIds,
-        lastSessionId
+      const instUsed = currentStore.usedSessionIdsByInstrument[inst] ?? [];
+      const lastSessionId = currentStore.history.find(
+        (h) => (h.settings?.instrument ?? 'NQ') === inst
+      )?.sessionId;
+
+      const picked = pickNextSession(loadedCat.catalog, instUsed, lastSessionId);
+      const stream = await fetchAndDecodeSession(
+        joinDataUrl(loadedCat.basePath, picked.entry.file)
       );
-      const stream = await fetchAndDecodeSession(`/data/${picked.entry.file}`);
 
       const runId = makeRunId();
       const startedAtIso = new Date().toISOString();
@@ -302,12 +364,20 @@ export const App: React.FC = () => {
     } finally {
       setLoadingSession(false);
     }
-  }, [catalog, syncViewFromEngine]);
+  }, [catalogs, syncViewFromEngine]);
 
   const resumeSavedSnapshot = useCallback(async () => {
     const snap = storeRef.current.activeSnapshot;
-    if (!catalog || !snap) return;
-    const entry = catalog.sessions.find((s) => s.id === snap.sessionId);
+    if (!snap) return;
+    const normalizedSettings = normalizeSettings(snap.settings);
+    const loadedCat = catalogs[normalizedSettings.instrument];
+    if (!loadedCat) {
+      setLoadError(
+        `Dataset for ${normalizedSettings.instrument} is not loaded.`
+      );
+      return;
+    }
+    const entry = loadedCat.catalog.sessions.find((s) => s.id === snap.sessionId);
     if (!entry) {
       setLoadError('Saved session file is no longer in the dataset catalog.');
       return;
@@ -319,16 +389,18 @@ export const App: React.FC = () => {
     setConfirmAbandon(false);
 
     try {
-      const stream = await fetchAndDecodeSession(`/data/${entry.file}`);
+      const stream = await fetchAndDecodeSession(
+        joinDataUrl(loadedCat.basePath, entry.file)
+      );
       const eng = new NqReplayEngine(stream, {
         runId: snap.runId,
         sessionId: snap.sessionId,
         startedAtIso: snap.startedAtIso,
-        settings: { ...DEFAULT_SETTINGS, ...snap.settings },
+        settings: normalizedSettings,
         resumeFrom: snap,
       });
       engineRef.current = eng;
-      syncViewFromEngine(snap.settings.timeframe, null);
+      syncViewFromEngine(normalizedSettings.timeframe, null);
     } catch (err) {
       setLoadError(
         err instanceof Error ? err.message : 'Failed to resume saved session.'
@@ -336,7 +408,7 @@ export const App: React.FC = () => {
     } finally {
       setLoadingSession(false);
     }
-  }, [catalog, syncViewFromEngine]);
+  }, [catalogs, syncViewFromEngine]);
 
   const abandonCurrentSession = useCallback(() => {
     setIsPlaying(false);
@@ -484,9 +556,52 @@ export const App: React.FC = () => {
     }));
   };
 
+  const handleSelectInstrument = (instrument: InstrumentCode) => {
+    setStore((prev) => {
+      const exec = prev.instrumentExecutionDefaults[instrument];
+      return {
+        ...prev,
+        preferredSettings: {
+          ...prev.preferredSettings,
+          instrument,
+          commissionPerSide: exec.commissionPerSide,
+          slippageTicks: exec.slippageTicks,
+        },
+      };
+    });
+  };
+
+  const handleChangeSettings = (next: SessionSettings) => {
+    setStore((prev) => ({
+      ...prev,
+      preferredSettings: next,
+      instrumentExecutionDefaults: {
+        ...prev.instrumentExecutionDefaults,
+        [next.instrument]: {
+          commissionPerSide: next.commissionPerSide,
+          slippageTicks: next.slippageTicks,
+        },
+      },
+    }));
+  };
+
   const completedCount = store.history.filter((h) => h.status === 'completed').length;
-  const eligibleCount = catalog?.eligibleCount ?? 0;
-  const unseenRemaining = Math.max(0, eligibleCount - store.usedSessionIds.length);
+  const eligibleCounts: Record<InstrumentCode, number> = {
+    NQ: catalogs.NQ?.catalog.eligibleCount ?? 0,
+    ES: catalogs.ES?.catalog.eligibleCount ?? 0,
+  };
+  const usedCounts: Record<InstrumentCode, number> = {
+    NQ: store.usedSessionIdsByInstrument.NQ.length,
+    ES: store.usedSessionIdsByInstrument.ES.length,
+  };
+  const activeInstrument: InstrumentCode =
+    view?.settings.instrument ?? store.preferredSettings.instrument ?? 'NQ';
+  const activeInstrumentSpec = getInstrumentSpec(activeInstrument);
+  const activeEligibleCount = eligibleCounts[activeInstrument];
+  const unseenRemaining = Math.max(
+    0,
+    activeEligibleCount - usedCounts[activeInstrument]
+  );
   const progressPct = view
     ? Math.max(
         0,
@@ -508,10 +623,10 @@ export const App: React.FC = () => {
             </div>
             <div>
               <span className="font-bold tracking-tight text-white text-sm">
-                NQ REPLAY
+                NQ / ES REPLAY
               </span>
               <span className="hidden sm:inline-block ml-2 text-[10px] font-mono-num uppercase px-1.5 py-0.5 rounded bg-slate-800/90 text-slate-400 border border-slate-700/60">
-                NQ.v.0 · 09:30–11:30 NY
+                {activeInstrumentSpec.symbol} · 09:30–11:30 NY
               </span>
             </div>
           </div>
@@ -547,11 +662,11 @@ export const App: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-3 text-xs">
-          {catalog && (
+          {activeEligibleCount > 0 && (
             <div className="hidden md:flex items-center gap-2 text-[11px] font-mono-num text-slate-400">
-              <span>Pool:</span>
+              <span>{activeInstrument} Pool:</span>
               <span className="text-sky-400 font-semibold">
-                {unseenRemaining}/{eligibleCount} unseen
+                {unseenRemaining}/{activeEligibleCount} unseen
               </span>
             </div>
           )}
@@ -573,7 +688,7 @@ export const App: React.FC = () => {
         <main className="flex-1 overflow-y-auto">
           <PerformancePage
             store={store}
-            eligibleCount={eligibleCount}
+            eligibleCounts={eligibleCounts}
             onImportStore={(next) => {
               engineRef.current = null;
               setView(null);
@@ -593,13 +708,12 @@ export const App: React.FC = () => {
         <main className="flex-1 overflow-y-auto flex items-start justify-center">
           <SessionSetup
             settings={store.preferredSettings}
-            onChangeSettings={(next) =>
-              setStore((prev) => ({ ...prev, preferredSettings: next }))
-            }
+            onChangeSettings={handleChangeSettings}
+            onSelectInstrument={handleSelectInstrument}
             onStartSession={() => void startNewBlindSession()}
             loading={loadingSession}
-            eligibleCount={eligibleCount}
-            usedCount={store.usedSessionIds.length}
+            eligibleCounts={eligibleCounts}
+            usedCounts={usedCounts}
             activeSnapshot={store.activeSnapshot}
             onResumeSnapshot={() => void resumeSavedSnapshot()}
             onAbandonSnapshot={abandonCurrentSession}
@@ -779,9 +893,19 @@ export const App: React.FC = () => {
             <div className="flex flex-wrap items-center gap-2">
               <div
                 className="inline-flex items-center gap-1.5 rounded-lg bg-[#0b0e14] border border-slate-800 px-2.5 py-1 text-[11px] font-mono-num text-slate-400"
-                title="Session timeframe and IB settings are locked until completion"
+                title="Instrument, timeframe, and IB settings are locked until completion"
               >
                 <Lock className="w-3 h-3 text-slate-500" />
+                <span
+                  className={
+                    view.settings.instrument === 'ES'
+                      ? 'text-emerald-300 font-bold'
+                      : 'text-sky-300 font-bold'
+                  }
+                >
+                  {view.settings.instrument}
+                </span>
+                <span>·</span>
                 <span>{view.settings.timeframe}</span>
                 <span>·</span>
                 <span className={view.settings.showIb ? 'text-amber-300' : ''}>
@@ -895,6 +1019,7 @@ export const App: React.FC = () => {
           <div className="flex-1 flex flex-col lg:flex-row gap-3 min-h-[540px]">
             <ReplayChart
               key={view.runId}
+              instrument={view.settings.instrument}
               candles={view.candles}
               timeframe={view.reviewTimeframe}
               lastPriceTicks={view.lastPriceTicks}

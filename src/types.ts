@@ -1,7 +1,82 @@
 export const TICK_SIZE = 0.25;
 export const TICKS_PER_POINT = 4;
-export const POINT_VALUE = 20;
-export const TICK_VALUE = 5;
+
+export type InstrumentCode = 'NQ' | 'ES';
+
+export interface BracketPreset {
+  label: string;
+  sl: string;
+  tp: string;
+}
+
+export interface InstrumentSpec {
+  code: InstrumentCode;
+  name: string;
+  shortName: string;
+  symbol: string;
+  tickSize: number;
+  ticksPerPoint: number;
+  pointValue: number;
+  tickValue: number;
+  defaultCommissionPerSide: number;
+  defaultSlippageTicks: number;
+  defaultStopPoints: string;
+  defaultTargetPoints: string;
+  bracketPresets: BracketPreset[];
+}
+
+export const INSTRUMENTS: readonly InstrumentCode[] = ['NQ', 'ES'] as const;
+
+export const INSTRUMENT_SPECS: Record<InstrumentCode, InstrumentSpec> = {
+  NQ: {
+    code: 'NQ',
+    name: 'E-mini Nasdaq-100',
+    shortName: 'Nasdaq-100',
+    symbol: 'NQ.v.0',
+    tickSize: 0.25,
+    ticksPerPoint: 4,
+    pointValue: 20,
+    tickValue: 5,
+    defaultCommissionPerSide: 2.5,
+    defaultSlippageTicks: 1,
+    defaultStopPoints: '15',
+    defaultTargetPoints: '30',
+    bracketPresets: [
+      { label: '10/20', sl: '10', tp: '20' },
+      { label: '15/30', sl: '15', tp: '30' },
+      { label: '20/40', sl: '20', tp: '40' },
+      { label: 'None', sl: '', tp: '' },
+    ],
+  },
+  ES: {
+    code: 'ES',
+    name: 'E-mini S&P 500',
+    shortName: 'S&P 500',
+    symbol: 'ES.v.0',
+    tickSize: 0.25,
+    ticksPerPoint: 4,
+    pointValue: 50,
+    tickValue: 12.5,
+    defaultCommissionPerSide: 2.5,
+    defaultSlippageTicks: 0,
+    defaultStopPoints: '5',
+    defaultTargetPoints: '10',
+    bracketPresets: [
+      { label: '3/6', sl: '3', tp: '6' },
+      { label: '5/10', sl: '5', tp: '10' },
+      { label: '8/16', sl: '8', tp: '16' },
+      { label: 'None', sl: '', tp: '' },
+    ],
+  },
+};
+
+export function getInstrumentSpec(code?: InstrumentCode | null): InstrumentSpec {
+  return INSTRUMENT_SPECS[code === 'ES' ? 'ES' : 'NQ'];
+}
+
+// Legacy aliases retained for NQ defaults
+export const POINT_VALUE = INSTRUMENT_SPECS.NQ.pointValue;
+export const TICK_VALUE = INSTRUMENT_SPECS.NQ.tickValue;
 
 export const DEFAULT_COMMISSION_PER_SIDE = 2.5;
 export const DEFAULT_SLIPPAGE_TICKS = 1;
@@ -41,6 +116,7 @@ export type ExitReason = 'stop' | 'target' | 'manual' | 'session_end';
 export type SessionStatus = 'in_progress' | 'completed' | 'abandoned';
 
 export interface SessionSettings {
+  instrument: InstrumentCode;
   timeframe: Timeframe;
   ibCutoff: IbCutoff;
   showIb: boolean;
@@ -50,6 +126,19 @@ export interface SessionSettings {
   showPrevDayHL: boolean;
   commissionPerSide: number;
   slippageTicks: number;
+}
+
+export interface InstrumentCatalogMeta {
+  instrument: InstrumentCode;
+  symbol: string;
+  catalogPath: string; // relative to /data/
+  basePath: string; // relative to /data/ ('' for legacy root layout, 'nq' or 'es' for multi-instrument)
+  eligibleCount: number;
+}
+
+export interface InstrumentsIndex {
+  version: number;
+  instruments: Partial<Record<InstrumentCode, InstrumentCatalogMeta>>;
 }
 
 export interface CatalogEntry {
@@ -63,6 +152,7 @@ export interface CatalogEntry {
 
 export interface Catalog {
   version: number;
+  instrument?: InstrumentCode;
   dataset: string;
   symbol: string;
   timezone: string;
@@ -186,7 +276,12 @@ export interface StoredSessionRecord {
 export interface UserStoreState {
   version: number;
   preferredSettings: SessionSettings;
-  usedSessionIds: string[];
+  instrumentExecutionDefaults: Record<
+    InstrumentCode,
+    { commissionPerSide: number; slippageTicks: number }
+  >;
+  usedSessionIds: string[]; // Legacy NQ pool (kept in sync with usedSessionIdsByInstrument.NQ)
+  usedSessionIdsByInstrument: Record<InstrumentCode, string[]>;
   activeSnapshot: ReplaySnapshot | null;
   history: StoredSessionRecord[];
 }

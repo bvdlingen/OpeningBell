@@ -51,6 +51,7 @@ function makeStream(
 }
 
 const baseSettings: SessionSettings = {
+  instrument: 'NQ',
   timeframe: '1m',
   ibCutoff: '09:45',
   showIb: true,
@@ -109,14 +110,22 @@ describe('NQR1 binary decoder', () => {
     expect(Array.from(stream.size)).toEqual([2, 5]);
   });
 
-  const catalogPath = path.resolve(process.cwd(), 'public/data/catalog.json');
-  it.runIf(existsSync(catalogPath))(
+  const nqCatalogPath = path.resolve(process.cwd(), 'public/data/nq/catalog.json');
+  const legacyCatalogPath = path.resolve(process.cwd(), 'public/data/catalog.json');
+  const resolvedCatalogPath = existsSync(nqCatalogPath)
+    ? nqCatalogPath
+    : legacyCatalogPath;
+  const resolvedBaseDir = existsSync(nqCatalogPath)
+    ? path.resolve(process.cwd(), 'public/data/nq')
+    : path.resolve(process.cwd(), 'public/data');
+
+  it.runIf(existsSync(resolvedCatalogPath))(
     'decodes a real preprocessed 2026 session file accurately',
     () => {
-      const catalog = JSON.parse(readFileSync(catalogPath, 'utf-8')) as Catalog;
+      const catalog = JSON.parse(readFileSync(resolvedCatalogPath, 'utf-8')) as Catalog;
       expect(catalog.eligibleCount).toBeGreaterThan(0);
       const first = catalog.sessions[0];
-      const gz = readFileSync(path.resolve(process.cwd(), 'public/data', first.file));
+      const gz = readFileSync(path.resolve(resolvedBaseDir, first.file));
       const raw = gunzipSync(gz);
       const stream = decodeNqrBuffer(new Uint8Array(raw));
 
@@ -383,6 +392,38 @@ describe('NqReplayEngine — order matching, slippage & commission', () => {
     expect(tr.grossPnl).toBe((79999 - 79981) * 5); // +18 * 5 = +90
     expect(tr.netPnl).toBe(85);
   });
+
+  it('uses ES contract multiplier ($50/pt, $12.50/tick) and 0-tick slippage accurately', () => {
+    const stream = makeStream([
+      { ms: 0, ticks: 24000 }, // 6000.00
+      { ms: RTH_START_MS + 1000, ticks: 24000 }, // long entry at 6000.00 (0 slippage)
+      { ms: RTH_START_MS + 2000, ticks: 24020 }, // +5.00 pts (+20 ticks) TP
+    ]);
+
+    const engine = new NqReplayEngine(stream, {
+      runId: 'r_es',
+      sessionId: 's_es',
+      startedAtIso: '2026-01-01T00:00:00Z',
+      settings: {
+        ...baseSettings,
+        instrument: 'ES',
+        slippageTicks: 0,
+        commissionPerSide: 2.5,
+      },
+    });
+
+    engine.submitMarketOrder('long', { stopOffsetTicks: 12, targetOffsetTicks: 20 });
+    engine.advanceTo(RTH_START_MS + 1000);
+    expect(engine.position!.entryPriceTicks).toBe(24000);
+
+    const step2 = engine.advanceTo(RTH_START_MS + 2000);
+    const trade = step2.closedTrades[0];
+    expect(trade.exitReason).toBe('target');
+    expect(trade.points).toBe(5);
+    // 5 pts * $50/pt = $250 gross - $5 comm = $245 net
+    expect(trade.grossPnl).toBe(250);
+    expect(trade.netPnl).toBe(245);
+  });
 });
 
 describe('Analytics & session pool selection', () => {
@@ -500,6 +541,87 @@ describe('Analytics & session pool selection', () => {
     // Only session 1 had showIb=true for 10:00
     const ib1000 = summary.byIbCutoff.find((r) => r.key === '10:00')!;
     expect(ib1000.sessionCount).toBe(1);
+  });
+
+  it('compares NQ vs ES side-by-side and filters metrics by instrument', () => {
+    const records: StoredSessionRecord[] = [
+      {
+        runId: 'nq1',
+        sessionId: 's_nq',
+        status: 'completed',
+        startedAtIso: '2026-12-01T10:00:00Z',
+        completedAtIso: '2026-12-01T10:15:00Z',
+        settings: { ...baseSettings, instrument: 'NQ', slippageTicks: 1 },
+        reveal: null,
+        trades: [
+          {
+            id: 't_nq',
+            side: 'long',
+            entryTimeMs: RTH_START_MS + 60_000,
+            exitTimeMs: RTH_START_MS + 120_000,
+            entryPriceTicks: 80000,
+            exitPriceTicks: 80020,
+            entryRawTicks: 79999,
+            exitRawTicks: 80020,
+            stopTicksAtExit: null,
+            targetTicksAtExit: 80020,
+            exitReason: 'target',
+            grossPnl: 100,
+            commission: 5,
+            netPnl: 95,
+            points: 5,
+          },
+        ],
+        netPnl: 95,
+        tradeCount: 1,
+        winCount: 1,
+      },
+      {
+        runId: 'es1',
+        sessionId: 's_es',
+        status: 'completed',
+        startedAtIso: '2026-12-02T10:00:00Z',
+        completedAtIso: '2026-12-02T10:15:00Z',
+        settings: { ...baseSettings, instrument: 'ES', slippageTicks: 0 },
+        reveal: null,
+        trades: [
+          {
+            id: 't_es',
+            side: 'long',
+            entryTimeMs: RTH_START_MS + 60_000,
+            exitTimeMs: RTH_START_MS + 120_000,
+            entryPriceTicks: 24000,
+            exitPriceTicks: 24020,
+            entryRawTicks: 24000,
+            exitRawTicks: 24020,
+            stopTicksAtExit: null,
+            targetTicksAtExit: 24020,
+            exitReason: 'target',
+            grossPnl: 250,
+            commission: 5,
+            netPnl: 245,
+            points: 5,
+          },
+        ],
+        netPnl: 245,
+        tradeCount: 1,
+        winCount: 1,
+      },
+    ];
+
+    const all = computePerformanceSummary(records, 'ALL');
+    const nqRow = all.byInstrument.find((r) => r.instrument === 'NQ')!;
+    const esRow = all.byInstrument.find((r) => r.instrument === 'ES')!;
+    expect(nqRow.sessionCount).toBe(1);
+    expect(nqRow.avgSessionNetPnl).toBe(95);
+    expect(nqRow.avgSlippageTicks).toBe(1);
+    expect(esRow.sessionCount).toBe(1);
+    expect(esRow.avgSessionNetPnl).toBe(245);
+    expect(esRow.avgSlippageTicks).toBe(0);
+
+    const esOnly = computePerformanceSummary(records, 'ES');
+    expect(esOnly.completedSessions).toBe(1);
+    expect(esOnly.totalNetPnl).toBe(245);
   });
 
   it('picks unseen sessions until exhausted, then reuses pool', () => {
