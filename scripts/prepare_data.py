@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Preprocess Databento NQ or ES trades (.trades.csv.gz + manifest.json) into a compact,
-spoiler-free multi-instrument static dataset for NQ / ES Replay.
+spoiler-free multi-instrument static dataset for OpeningBell.
 
 Outputs into <output_dir>:
   - instruments.json                   (index of available instruments: NQ, ES)
@@ -324,7 +324,7 @@ def rebuild_instruments_index(root_output: str) -> dict:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Prepare static NQ / ES Replay data.")
+    parser = argparse.ArgumentParser(description="Prepare static OpeningBell data.")
     parser.add_argument(
         "--input",
         required=True,

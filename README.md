@@ -1,4 +1,4 @@
-# NQ / ES Replay Web
+# OpeningBell
 
 A static, browser-local practice simulator for the first two hours of the US cash-market open (`09:30–11:30 America/New_York`) in **E-mini Nasdaq-100 (`NQ`)** and **E-mini S&P 500 (`ES`)** futures, replaying historical Databento trade prints in chronological order.
 
@@ -37,7 +37,7 @@ Built to run inside **Docker as a pure static `nginx` webserver** with **zero ba
 
 ## 1. Functional Description
 
-**NQ Replay Web** lets a trader rehearse decision-making around the `09:30–11:30` New York cash open on blind historical `NQ` trading days. The actual date and weekday are withheld throughout the session so decisions are based solely on unfolding price and volume, then revealed automatically once the session completes at `11:30`.
+**OpeningBell** lets a trader rehearse decision-making around the `09:30–11:30` New York cash open on blind historical `NQ` and `ES` trading days. The actual date and weekday are withheld throughout the session so decisions are based solely on unfolding price and volume, then revealed automatically once the session completes at `11:30`.
 
 ### Learning Goals & Scope
 
@@ -184,7 +184,7 @@ npm run preview
 
 All history, used-session tracking, preferred settings, and mid-session resume snapshots live in browser `localStorage`.
 
-- Go to the **Performance** tab and click **Export JSON** to download a backup file (`nq-replay-backup-YYYY-MM-DD.json`).
+- Go to the **Performance** tab and click **Export JSON** to download a backup file (`openingbell-backup-YYYY-MM-DD.json`).
 - Click **Import JSON** on any browser or device to restore your history.
 - Click **Reset Data** to clear all local history and reset the unseen session pool.
 
@@ -196,7 +196,7 @@ All history, used-session tracking, preferred settings, and mid-session resume s
 Historical CME/Databento trade data is licensed per user and cannot be redistributed publicly. Keep your Databento downloads local, run `scripts/prepare_data.py`, and copy or mount `public/data/` onto your own server.
 
 **Where is my session history and performance data stored?**  
-Entirely in your browser's `localStorage` under key `nq_replay_user_state_v1`. Nothing is sent to a server. If you clear site data or switch browsers, use **Performance → Export JSON / Import JSON** to move your history.
+Entirely in your browser's `localStorage` under key `openingbell_user_state_v1` (automatically migrating any earlier `nq_replay_user_state_v1` data). Nothing is sent to a server. If you clear site data or switch browsers, use **Performance → Export JSON / Import JSON** to move your history.
 
 **How are dates kept hidden if everything is served from a static webserver?**  
 Each eligible day is hashed into an opaque ID (`s_<10-hex-chars>`), and `catalog.json` is sorted by that hash rather than by date. During replay, the browser only fetches `/data/sessions/s_<hash>.nqr.gz`, which contains relative millisecond offsets (`08:30` = `0 ms`) and tick prices with **no date or weekday**. The separate `/data/reveals/s_<hash>.json` file is fetched only after the replay clock reaches `11:30`.
@@ -256,7 +256,7 @@ flowchart LR
 ### Repository Layout
 
 ```text
-nq-replay-web/
+openingbell/
 ├── Dockerfile                 # Multi-stage Node 22 build -> nginx 1.27-alpine static server
 ├── docker-compose.yml         # Port 8080:80 static service + optional data volume mount
 ├── nginx.conf                 # Static caching, gzip rules, SPA fallback, security headers
@@ -320,7 +320,7 @@ Raw Databento CSVs (`~802 MB` gzipped for 2026) are converted into compact `NQR1
 
 ### Browser Persistence Model
 
-`src/storage/sessionStore.ts` stores a single versioned JSON object in `localStorage` (`nq_replay_user_state_v1`):
+`src/storage/sessionStore.ts` stores a single versioned JSON object in `localStorage` (`openingbell_user_state_v1`):
 
 - `preferredSettings`: last-used pre-session configuration.
 - `usedSessionIds`: opaque IDs of all started sessions (completed, active, or abandoned) to manage unseen pool exhaustion.

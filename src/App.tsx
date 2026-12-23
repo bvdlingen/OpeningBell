@@ -623,7 +623,7 @@ export const App: React.FC = () => {
             </div>
             <div>
               <span className="font-bold tracking-tight text-white text-sm">
-                NQ / ES REPLAY
+                OpeningBell
               </span>
               <span className="hidden sm:inline-block ml-2 text-[10px] font-mono-num uppercase px-1.5 py-0.5 rounded bg-slate-800/90 text-slate-400 border border-slate-700/60">
                 {activeInstrumentSpec.symbol} · 09:30–11:30 NY

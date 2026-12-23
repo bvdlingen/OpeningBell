@@ -10,7 +10,8 @@ import {
   type UserStoreState,
 } from '../types';
 
-const STORAGE_KEY = 'nq_replay_user_state_v1';
+const STORAGE_KEY = 'openingbell_user_state_v1';
+const LEGACY_STORAGE_KEY = 'nq_replay_user_state_v1';
 
 export const DEFAULT_EXECUTION_DEFAULTS: Record<
   InstrumentCode,
@@ -126,7 +127,9 @@ function hydrateStoreState(parsed: Partial<UserStoreState>): UserStoreState {
 
 export function loadUserStore(): UserStoreState {
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
+    const raw =
+      window.localStorage.getItem(STORAGE_KEY) ??
+      window.localStorage.getItem(LEGACY_STORAGE_KEY);
     if (!raw) return createInitialStoreState();
     const parsed = JSON.parse(raw) as Partial<UserStoreState>;
     return hydrateStoreState(parsed);
@@ -139,7 +142,7 @@ export function saveUserStore(state: UserStoreState): void {
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
   } catch (err) {
-    console.error('Failed to persist NQ Replay state to localStorage:', err);
+    console.error('Failed to persist OpeningBell state to localStorage:', err);
   }
 }
 
@@ -295,7 +298,7 @@ export function recordSessionAbandoned(
 export function exportUserStoreJson(state: UserStoreState): string {
   return JSON.stringify(
     {
-      app: 'nq-replay',
+      app: 'openingbell',
       exportedAtIso: new Date().toISOString(),
       state,
     },
@@ -307,7 +310,11 @@ export function exportUserStoreJson(state: UserStoreState): string {
 export function parseImportedStoreJson(raw: string): UserStoreState {
   const parsed = JSON.parse(raw);
   const candidate: Partial<UserStoreState> =
-    parsed && parsed.app === 'nq-replay' && parsed.state ? parsed.state : parsed;
+    parsed &&
+    (parsed.app === 'openingbell' || parsed.app === 'nq-replay') &&
+    parsed.state
+      ? parsed.state
+      : parsed;
 
   if (!candidate || !Array.isArray(candidate.history)) {
     throw new Error('Invalid backup file: missing session history.');

@@ -1,5 +1,5 @@
 services:
-  nq-replay:
+  openingbell:
     build:
       context: .
       dockerfile: Dockerfile
