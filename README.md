@@ -31,6 +31,7 @@ Built to run inside **Docker as a pure static `nginx` webserver** with **zero ba
   - [Browser Persistence Model](#browser-persistence-model)
   - [Static Docker & Nginx Configuration](#static-docker--nginx-configuration)
   - [Testing](#testing)
+- [5. License](#5-license)
 
 ---
 
@@ -338,3 +339,9 @@ Tests in `src/engine/replayEngine.test.ts` cover:
 - Tick-increment and current-price validation for stop/target moves
 - `11:30` auto-close and pending-entry cancellation
 - Performance analytics exclusions (breakeven non-wins, legacy null-setting sessions, hidden-IB sessions) and unseen pool exhaustion/reuse
+
+---
+
+## 5. License
+
+This project is licensed under the **MIT + NO CLAUDE License (MITNC-1.0)** (`LicenseRef-MITNC-1.0`). See [LICENSE](./LICENSE) for the full terms.
